@@ -9,14 +9,18 @@ def sma(values, length):
     return mean(values[-length:]) if len(values) >= length else None
 
 
-def ema(values, length):
+def smooth_path(values, length, factor):
     if len(values) < length:
-        return None
-    result = mean(values[:length])
-    alpha = 2 / (length + 1)
+        return []
+    path = [mean(values[:length])]
     for value in values[length:]:
-        result += alpha * (value - result)
-    return result
+        path.append(path[-1] + factor * (value - path[-1]))
+    return path
+
+
+def ema(values, length):
+    path = smooth_path(values, length, 2 / (length + 1))
+    return path[-1] if path else None
 
 
 def wilder(values, length=14):
@@ -39,7 +43,35 @@ def rsi(closes, length=14):
     return 100 - 100 / (1 + gain / loss)
 
 
-def technical(rows):
+def advanced_indicators(rows, ranges, prices):
+    fast = smooth_path(prices, 12, 2 / 13)
+    slow = smooth_path(prices, 26, 2 / 27)
+    macd = [a - b for a, b in zip(fast[14:], slow, strict=True)]
+    signal_line = ema(macd, 9)
+    positive, negative = [], []
+    for previous, current in itertools.pairwise(rows):
+        up, down = current.high - previous.high, previous.low - current.low
+        positive.append(up if up > max(0, down) else 0)
+        negative.append(down if down > max(0, up) else 0)
+    paths = [smooth_path(values, 14, 1 / 14) for values in (ranges, positive, negative)]
+    dx = [
+        100 * abs(up - down) / (up + down) if tr and up + down else 0 for tr, up, down in zip(*paths, strict=True)
+    ]
+    oscillator = []
+    for end in range(max(14, len(rows) - 2), len(rows) + 1):
+        window = rows[end - 14 : end]
+        high, low = max(row.high for row in window), min(row.low for row in window)
+        oscillator.append(100 * (window[-1].close - low) / (high - low) if high > low else None)
+    return {
+        "adx14": wilder(dx),
+        "stochastic_k": oscillator[-1] if oscillator else None,
+        "stochastic_d": mean(oscillator) if len(oscillator) == 3 and None not in oscillator else None,
+        "macd_signal": signal_line,
+        "macd_histogram": macd[-1] - signal_line if signal_line is not None else None,
+    }
+
+
+def technical(rows, *, extended=False):
     prices = [row.close for row in rows]
     volumes = [row.volume for row in rows]
     if not prices:
@@ -63,7 +95,9 @@ def technical(rows):
     highest = max(row.high for row in previous) if len(previous) == 20 else None
     lowest = min(row.low for row in previous) if len(previous) == 20 else None
     volume_sum = sum(row.volume for row in window)
+    liquidity = mean([row.close * row.volume for row in window]) if len(window) == 20 else None
     return {
+        **(advanced_indicators(rows, true_ranges, prices) if extended else {}),
         "sma20": avg,
         "ema12": fast,
         "ema26": slow,
@@ -82,7 +116,8 @@ def technical(rows):
         "rolling_vwap_proxy": sum((r.high + r.low + r.close) / 3 * r.volume for r in window) / volume_sum
         if len(window) == 20 and volume_sum
         else None,
-        "liquidity_proxy": mean([row.close * row.volume for row in window]) if len(window) == 20 else None,
+        "liquidity_proxy": liquidity,
+        "liquidity_regime": ("Low" if liquidity < 10_000_000 else "Typical") if liquidity is not None else None,
         "regime": regime,
         "breakout": highest is not None and prices[-1] > highest,
     }

@@ -1,7 +1,7 @@
 import { Terminal } from "../../components/terminal";
 import { notFound } from "next/navigation";
 
-const sections = new Set(["overview", "markets", "pretrade", "planner", "strategies", "prediction", "academy", "paper", "replay", "journal", "settings", "exchange", "risk", "optimization", "mentor"]);
+const sections = new Set(["overview", "markets", "scanner", "pretrade", "planner", "strategies", "prediction", "academy", "paper", "replay", "journal", "settings", "exchange", "risk", "optimization", "mentor"]);
 
 export default async function Page({ params }: { params: Promise<{ section?: string[] }> }) {
   const { section } = await params;

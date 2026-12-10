@@ -1,6 +1,6 @@
 "use client";
 
-import { Activity, ArrowLeftRight, ArrowRight, Bell, BookOpen, CandlestickChart, ChevronDown, CircleHelp, Command, FlaskConical, LayoutDashboard, ListChecks, LogOut, Menu, MessageSquareText, PanelLeftClose, PlayCircle, Search, Settings, ShieldCheck, SlidersHorizontal, Target, Wallet, X, type LucideIcon } from "lucide-react";
+import { Activity, ArrowLeftRight, ArrowRight, Bell, BookOpen, CandlestickChart, ChevronDown, CircleHelp, Command, FlaskConical, LayoutDashboard, ListChecks, LogOut, Menu, MessageSquareText, PanelLeftClose, PlayCircle, Search, ScanLine, Settings, ShieldCheck, SlidersHorizontal, Target, Wallet, X, type LucideIcon } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -8,14 +8,14 @@ import { useEffect, useState } from "react";
 import { api, ApiError, type Quote, type Session } from "./api";
 import { Brand } from "./brand";
 import { DemoButton } from "./landing";
-import { Dashboard, Market } from "./market";
+import { Dashboard, Market, Scanner } from "./market";
 import { Planner, Prediction, StrategyLab } from "./research";
 import { Academy, Journal, Paper, Replay, SettingsPage } from "./workspace";
 import { Exchange, Mentor, Optimizer, PortfolioRisk } from "./tools";
 
 const nav: { label: string; items: [string, string, LucideIcon][] }[] = [
   { label: "Workspace", items: [
-    ["overview", "Overview", LayoutDashboard], ["markets", "Market research", CandlestickChart], ["pretrade", "Pre-trade intelligence", Target], ["planner", "Trade planner", ListChecks],
+    ["overview", "Overview", LayoutDashboard], ["markets", "Market research", CandlestickChart], ["scanner", "Opportunity scanner", ScanLine], ["pretrade", "Pre-trade intelligence", Target], ["planner", "Trade planner", ListChecks],
   ] },
   { label: "Research", items: [
     ["strategies", "Strategy lab", FlaskConical], ["optimization", "Strategy optimizer", SlidersHorizontal], ["prediction", "Model evaluation", Activity], ["academy", "Trading academy", BookOpen], ["mentor", "Trading mentor", MessageSquareText],
@@ -94,6 +94,7 @@ export function Terminal({ page }: { page: string }) {
       <main className="terminal-main">
         <div className="context-bar"><span><span className="status-dot" /> {user.demo ? "ISOLATED DEMO" : "RESEARCH WORKSPACE"}</span><label>Research data <span className="select-icon"><select aria-label="Research data" value={mode} onChange={event => setMode(event.target.value)}><option value="synthetic">Synthetic demonstration</option><option value="historical">Authorized historical CSV</option></select><ChevronDown size={13} /></span></label></div>
         {page === "overview" && <Dashboard name={name} mode={mode} openMarket={openMarket} />}
+        {page === "scanner" && <Scanner mode={mode} openMarket={openMarket} />}
         {page === "markets" && <Market {...research} setSymbol={setSymbol} beginner={selected === "beginner"} />}
         {page === "pretrade" && <Planner {...research} setSymbol={setSymbol} pretrade />}
         {page === "planner" && <Planner {...research} setSymbol={setSymbol} />}

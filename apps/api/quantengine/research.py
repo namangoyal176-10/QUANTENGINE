@@ -76,7 +76,7 @@ def markets(mode: Mode = "synthetic"):
 def stock(symbol: str, mode: Mode = "synthetic", limit: int = Query(default=120, ge=20, le=760)):
     symbol = symbol.upper()
     rows, source = load(symbol, mode)
-    stats = technical(rows)
+    stats = technical(rows, extended=True)
     try:
         benchmark, _ = load("NIFTY50", mode)
         benchmark_by_date = {row.date: row.close for row in benchmark}
@@ -204,3 +204,41 @@ def exchange(commands: list[ExchangeCommand], request: Request):
     if not 1 <= len(commands) <= 100:
         raise HTTPException(422, "Submit 1 to 100 commands")
     return match(commands)
+
+
+@router.get("/scanner")
+def scanner(
+    mode: Mode = "synthetic",
+    condition: Literal["breakout", "momentum", "unusual-volume", "downtrend", "high-volatility", "all"] = "all",
+    order_by: Literal["symbol", "change", "relative_volume", "volatility"] = "change",
+    sector: str = Query(default="", max_length=40),
+):
+    universe = markets(mode)
+    candidates = []
+    for item in universe["instruments"]:
+        if item["symbol"] == "NIFTY50" or (sector and item["sector"] != sector):
+            continue
+        reasons = {}
+        if item["breakout"]:
+            reasons["breakout"] = "Close exceeds the prior 20-session high"
+        if item["regime"] == "Bullish" and item["change"] > 0:
+            reasons["momentum"] = "Positive daily return in the bullish trend regime"
+        if item["regime"] == "Bearish" and item["change"] < 0:
+            reasons["downtrend"] = "Negative daily return in the bearish trend regime"
+        if (item["relative_volume"] or 0) >= 1.5:
+            reasons["unusual-volume"] = "Latest volume is at least 1.5 times its prior 20-session average"
+        if (item["volatility"] or 0) >= 0.35:
+            reasons["high-volatility"] = "Annualized 20-session volatility is at least 35%"
+        if condition != "all" and condition not in reasons:
+            continue
+        candidates.append({**item, "reasons": list(reasons.values()) or ["No scanner condition matched"]})
+    if order_by == "symbol":
+        candidates.sort(key=lambda item: item["symbol"])
+    else:
+        candidates.sort(key=lambda item: (item[order_by] is None, -(item[order_by] or 0), item["symbol"]))
+    return {
+        "candidates": candidates,
+        "unavailable": universe["unavailable"],
+        "kind": mode,
+        "validation": "Observed screening conditions; strategy edge is unvalidated",
+    }

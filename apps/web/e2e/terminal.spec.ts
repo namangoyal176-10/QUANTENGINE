@@ -5,7 +5,10 @@ import { join } from "node:path";
 const artifacts = process.env.QUANTENGINE_SCREENSHOTS;
 
 async function capture(page: Page, name: string) {
-  if (artifacts) await page.screenshot({ path: join(artifacts, name), fullPage: true, animations: "disabled" });
+  if (artifacts) {
+    await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
+    await page.screenshot({ path: join(artifacts, name), fullPage: true, animations: "disabled" });
+  }
 }
 
 async function demo(page: Page) {
@@ -39,6 +42,10 @@ test("demo dashboard, search, chart controls, watchlist and audited trade plan",
   await page.getByRole("button", { name: /Hypothetical expectancy/ }).click();
   await expect(page.getByText("shares × Σ(probability × conditional net outcome per share) − fixed costs")).toBeVisible();
   await capture(page, "quantengine-pretrade.png");
+  await page.getByRole("link", { name: "Opportunity scanner" }).click();
+  await page.getByLabel("Sector").selectOption("Technology");
+  await expect(page.getByRole("button", { name: /TCS.*Tata/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: /RELIANCE.*Reliance/ })).toHaveCount(0);
   expect(errors).toEqual([]);
 });
 

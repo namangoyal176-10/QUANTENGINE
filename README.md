@@ -4,6 +4,8 @@
 
 [Repository](https://github.com/namangoyal176-10/QUANTENGINE) · [Methodology](docs/methodology.md) · [Deployment preparation](docs/deployment.md) · [Verification and known gaps](PROJECT_STATUS.md)
 
+![QuantEngine AI landing with the synthetic Nifty 50 chart](docs/images/landing.png)
+
 ## Explore
 
 1. Open the landing page and choose **Explore demo**. A private session starts with ₹1,00,000 virtual cash and labeled synthetic quotes.

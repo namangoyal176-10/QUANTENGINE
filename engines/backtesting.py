@@ -48,7 +48,8 @@ def signal(strategy, rows, lookback):
         case "macd":
             return technical(rows[:-1])["macd_line"] <= 0 < data["macd_line"]
         case "bollinger":
-            return previous.close < data["bollinger_lower"] and current.close >= data["bollinger_lower"]
+            prior_band = technical(rows[:-1])["bollinger_lower"]
+            return previous.close < prior_band and current.close >= data["bollinger_lower"]
         case "vwap":
             proxy = data["rolling_vwap_proxy"]
             return proxy is not None and previous.close < proxy <= current.close
@@ -86,10 +87,10 @@ def run(rows, strategy, config, start=0, end=None):
 
     for index in range(start, end):
         candle = rows[index]
-        if pending and position is None and candle.volume:
+        if pending and position is None and rows[index - 1].volume:
             fill = money(Decimal(str(candle.open)) * (1 + impact))
             budget = cash * config.allocation_pct / 100
-            shares = min(int(budget // (fill * (1 + fee))), candle.volume // 100)
+            shares = min(int(budget // (fill * (1 + fee))), rows[index - 1].volume // 100)
             if shares:
                 basis = money(shares * fill * (1 + fee))
                 cash -= basis
@@ -128,6 +129,8 @@ def run(rows, strategy, config, start=0, end=None):
     wins, losses = sum(x for x in profits if x > 0), -sum(x for x in profits if x < 0)
     returns = [b["value"] / a["value"] - 1 for a, b in itertools.pairwise(equity) if a["value"] > 0]
     deviation = stdev(returns) if len(returns) > 1 else 0
+    downside = math.sqrt(mean([min(0, change) ** 2 for change in returns])) if returns else 0
+    growth = equity[-1]["value"] / float(config.capital) if equity else None
     monthly = {}
     baseline = float(config.capital)
     for point in equity:
@@ -139,10 +142,12 @@ def run(rows, strategy, config, start=0, end=None):
         "strategy": strategy,
         "name": STRATEGIES[strategy],
         "trade_count": len(profits),
-        "net_return": (equity[-1]["value"] / float(config.capital) - 1) if equity else None,
+        "net_return": growth - 1 if growth is not None else None,
+        "cagr": growth ** (252 / len(equity)) - 1 if growth is not None and len(equity) >= 252 else None,
         "benchmark_return": rows[end - 1].close / rows[start].open - 1 if start < end else None,
         "max_drawdown": worst_dd,
         "profit_factor": wins / losses if losses else None,
+        "sortino": mean(returns) / downside * math.sqrt(252) if downside else None,
         "sharpe": mean(returns) / deviation * math.sqrt(252) if deviation else None,
         "win_rate": sum(x > 0 for x in profits) / len(profits) if profits else None,
         "expectancy": mean(profits) if profits else None,
@@ -183,7 +188,7 @@ def compare(rows, strategies, config, data_kind):
         "split_index": split,
         "assumptions": [
             "Signals are computed at close and market entries execute at the next open.",
-            "Size is capped at 1% of the entry candle’s volume. Historical order books are unavailable.",
+            "Size is capped at 1% of the previous completed candle’s volume. Historical order books are unavailable.",
             "Stop wins ambiguous intrabar ties; stop gaps use open and target gaps use the target.",
             "Fees and execution impact use the research assumptions supplied with the run.",
             "The benchmark is the same instrument bought at the holdout open and marked at the final close.",

@@ -1,4 +1,5 @@
 from dataclasses import replace
+from datetime import date, timedelta
 
 import pytest
 
@@ -90,3 +91,26 @@ def test_portfolio_stress_and_bootstrap_reproducibility():
     assert result["stress"]["Equities down 10%"] == -0.05
     assert result["bootstrap"]["p05"] < result["bootstrap"]["p95"]
     assert -1 <= result["correlations"][0]["value"] <= 1
+
+
+def test_advanced_indicators_have_independent_constant_and_trending_references():
+    rows = tuple(
+        Candle((date(2024, 1, 1) + timedelta(days=i)).isoformat(), 100, 100, 100, 100, 1) for i in range(1, 42)
+    )
+    neutral = technical(rows, extended=True)
+    assert neutral["adx14"] == 0
+    assert neutral["stochastic_k"] is None
+    assert neutral["macd_signal"] == neutral["macd_histogram"] == 0
+    up = tuple(replace(row, open=101 + i, close=101 + i, high=101 + i, low=100 + i) for i, row in enumerate(rows))
+    bullish = technical(up, extended=True)
+    assert bullish["adx14"] == bullish["stochastic_k"] == bullish["stochastic_d"] == 100
+
+
+def test_entry_size_uses_previous_completed_volume(monkeypatch):
+    monkeypatch.setattr("engines.backtesting.signal", lambda *_: True)
+    rows = demo_candles("INFY")[:35]
+    rows = (*rows[:32], replace(rows[32], volume=100), replace(rows[33], volume=0), rows[34])
+    report = run(rows, "ema", BacktestConfig(max_hold=1, stop_pct=20, target_pct=50))
+    assert len(report["trades"]) == 1
+    assert report["trades"][0]["shares"] == 1
+    assert report["trades"][0]["entry_date"] == rows[33].date

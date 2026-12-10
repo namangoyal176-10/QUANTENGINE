@@ -7,7 +7,34 @@ import { MarketChart, type Curve } from "./chart";
 import { Load, PageHeading, SymbolSelect } from "./market";
 
 type ResearchProps = { symbol: string; mode: string; setSymbol: (value: string) => void };
-type Audit = { formula: string; result: string | number | null; inputs: Record<string, unknown> };
+type Component = { outcome: string; probability: number; net_per_share: number; weighted_per_share: number };
+type Audit = { formula: string; result: string | number | null; inputs: Record<string, number | string | Component[]> };
+
+const auditLabels: Record<string, string> = {
+  affordable: "Affordable shares", exposure: "Exposure-constrained shares", risk: "Risk-constrained shares",
+  budget: "Risk budget", fixed_cost: "Fixed cost", loss_per_share: "Planned loss per share",
+  per_share: "Round-trip cost per share", quantity: "Shares", net_win_per_share: "Net win per share",
+  profit: "Potential net profit", loss: "Planned net loss",
+};
+
+function MetricAudit({ audit, display, version, rounding }: {
+  audit: Audit; display: string; version: string; rounding: string;
+}) {
+  const components = audit.inputs.components;
+  return <div className="audit-panel">
+    <strong>{audit.formula}</strong>
+    {Array.isArray(components) && components.length > 0 &&
+      <div className="table-scroll top-gap"><table><thead><tr><th>Outcome</th><th>Probability</th><th>Net/share</th><th>Weighted/share</th></tr></thead>
+        <tbody>{components.map(item => <tr key={item.outcome}><td>{item.outcome}</td><td>{pct(item.probability)}</td><td>{inr(item.net_per_share)}</td><td>{inr(item.weighted_per_share)}</td></tr>)}</tbody></table></div>}
+    <dl className="stats-list">
+      {Object.entries(audit.inputs).filter(([, value]) => !Array.isArray(value)).map(([key, value]) => <div key={key}>
+        <dt>{auditLabels[key] ?? key}</dt><dd>{["affordable", "exposure", "risk", "quantity"].includes(key) ? String(value) : inr(Number(value))}</dd>
+      </div>)}
+      <div><dt>Calculated result</dt><dd>{display}</dd></div>
+    </dl>
+    <p className="small muted">Submitted trade assumptions · {version} · {rounding}</p>
+  </div>;
+}
 type PlanResult = { quantity: number; affordable_quantity: number; gross_purchase: string; potential_profit: string;
   planned_loss: string; costs: string; expectancy: string | null; reward_to_risk: string | null;
   break_even_probability: string | null; remaining_cash: string; risk_budget: string; exposure: string | null;
@@ -94,7 +121,7 @@ export function Planner({ symbol, setSymbol, mode, pretrade = false }: ResearchP
           })}</dl>}</section>}
         {result ? <section className="panel inset"><h2>Calculated position</h2><p className="muted small">Select a metric to inspect its formula and inputs.</p>
           <div className="result-grid">{cards.map(([key, label, value]) => <button key={key} aria-expanded={audit === key} onClick={() => setAudit(previous => previous === key ? null : key)}><span>{label} <ChevronDown size={13} /></span><strong>{value}</strong></button>)}</div>
-          {audit && <div className="audit-panel"><strong>{result.audit[audit].formula}</strong><pre>{JSON.stringify(result.audit[audit].inputs, null, 2)}</pre><p className="small muted">{result.calculation_version} · {result.rounding}</p></div>}
+          {audit && <MetricAudit audit={result.audit[audit]} display={cards.find(card => card[0] === audit)?.[2] ?? "—"} version={result.calculation_version} rounding={result.rounding} />}
           <dl className="stats-list">
             <div><dt>Risk budget</dt><dd>{inr(result.risk_budget)}</dd></div><div><dt>Gross purchase</dt><dd>{inr(result.gross_purchase)}</dd></div>
             <div><dt>Maximum affordable shares</dt><dd>{result.affordable_quantity}</dd></div><div><dt>Capital exposure</dt><dd>{pct(result.exposure)}</dd></div>
@@ -110,7 +137,7 @@ export function Planner({ symbol, setSymbol, mode, pretrade = false }: ResearchP
 }
 
 type Runs = { name: string; strategy: string; trade_count: number; net_return: number | null; max_drawdown: number;
-  expectancy: number | null; benchmark_return: number | null; sharpe: number | null; win_rate: number | null;
+  expectancy: number | null; cagr: number | null; sortino: number | null; benchmark_return: number | null; sharpe: number | null; win_rate: number | null;
   profit_factor: number | null; equity: Curve["points"]; trades: { entry_date: string; exit_date: string; pnl: string; shares: number; reason: string }[] };
 type Exhibition = { data: DataSource; outcome: string; assumptions: string[];
   reports: { development: Runs; holdout: Runs; evidence_issues: string[]; double_fee_expectancy: number | null }[] };
@@ -148,8 +175,8 @@ export function StrategyLab({ symbol, setSymbol, mode }: ResearchProps) {
     <div><button type="submit" disabled={busy || !picked.length} className="button primary"><FlaskConical size={17} />{busy ? "Running…" : "Run backtests"}</button></div><Load pending={busy} error={error} /></form>
     {result && <div className="stack top-gap"><section className="panel"><div className="block-heading"><div><h2>Equity curves</h2><p>{result.data.source}</p></div><div className="segments"><button className={selection === "holdout" ? "selected" : ""} onClick={() => setSelection("holdout")}>Holdout</button><button className={selection === "development" ? "selected" : ""} onClick={() => setSelection("development")}>Development</button></div></div>
       <MarketChart label="Strategy equity curves" curves={result.reports.map(item => ({ name: item[selection].name, points: item[selection].equity }))} />
-      <div className="table-scroll"><table><thead><tr>{["Strategy", "Trades", "Net return", "Buy & hold", "Max drawdown", "Sharpe", "Win rate", "Profit factor", "Net P&L per trade"].map(heading => <th key={heading}>{heading}</th>)}</tr></thead><tbody>
-        {result.reports.map(({ [selection]: run }) => <tr key={run.strategy}><td>{run.name}</td><td>{run.trade_count}</td><td>{pct(run.net_return)}</td><td>{pct(run.benchmark_return)}</td><td>{pct(run.max_drawdown)}</td><td>{number(run.sharpe)}</td><td>{pct(run.win_rate)}</td><td>{number(run.profit_factor)}</td><td>{inr(run.expectancy)}</td></tr>)}
+      <div className="table-scroll"><table><thead><tr>{["Strategy", "Trades", "Net return", "Buy & hold", "Max drawdown", "CAGR", "Sharpe", "Sortino", "Win rate", "Profit factor", "Net P&L per trade"].map(heading => <th key={heading}>{heading}</th>)}</tr></thead><tbody>
+        {result.reports.map(({ [selection]: run }) => <tr key={run.strategy}><td>{run.name}</td><td>{run.trade_count}</td><td>{pct(run.net_return)}</td><td>{pct(run.benchmark_return)}</td><td>{pct(run.max_drawdown)}</td><td>{pct(run.cagr)}</td><td>{number(run.sharpe)}</td><td>{number(run.sortino)}</td><td>{pct(run.win_rate)}</td><td>{number(run.profit_factor)}</td><td>{inr(run.expectancy)}</td></tr>)}
       </tbody></table></div></section><section className="panel inset"><h2>Strategy verification</h2><span className="pill caution top-gap">{result.outcome}</span>
       {result.reports.map(item => <details key={item.holdout.strategy}><summary>{item.holdout.name}</summary><ul className="reason-list">{item.evidence_issues.map(issue => <li key={issue}>{issue}</li>)}</ul><p className="muted">Expectancy at double fees {inr(item.double_fee_expectancy)}</p>
         <div className="table-scroll"><table><thead><tr>{["Entry date","Exit date","Shares","P&L","Exit reason"].map(text => <th key={text}>{text}</th>)}</tr></thead><tbody>{item[selection].trades.slice(-15).reverse().map(trade => <tr key={trade.entry_date}><td>{trade.entry_date}</td><td>{trade.exit_date}</td><td>{trade.shares}</td><td>{inr(trade.pnl)}</td><td>{trade.reason}</td></tr>)}</tbody></table></div></details>)}

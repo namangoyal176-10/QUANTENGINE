@@ -128,3 +128,12 @@ def test_provenance_pretrade_and_request_origin(app, monkeypatch):
         assert result["plan"]["expectancy"] is None
         assert client.get("/predictions/TCS?horizon=3").status_code == 422
         assert client.get("/predictions/TCS?horizon=5").status_code == 200
+
+
+def test_scanner_filters_sector_sorts_and_discloses_signal_basis(app):
+    with TestClient(app, headers=HEADERS) as client:
+        result = client.get("/scanner?sector=Technology&order_by=symbol").json()
+        assert [item["symbol"] for item in result["candidates"]] == ["INFY", "TCS"]
+        assert all(item["reasons"] and item["data"]["kind"] == "synthetic" for item in result["candidates"])
+        high_volume = client.get("/scanner?condition=unusual-volume").json()
+        assert all(item["relative_volume"] >= 1.5 for item in high_volume["candidates"])

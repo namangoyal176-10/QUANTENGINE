@@ -89,10 +89,15 @@ def calculate(plan: TradePlan) -> dict:
             else values[outcome.kind]
         )
         components.append(
-            {"outcome": outcome.kind, "probability": outcome.probability, "net_per_share": conditional}
+            {
+                "outcome": outcome.kind,
+                "probability": outcome.probability,
+                "net_per_share": conditional,
+                "weighted_per_share": outcome.probability * conditional,
+            }
         )
     if components:
-        per_share_ev = sum(row["probability"] * row["net_per_share"] for row in components)
+        per_share_ev = sum(row["weighted_per_share"] for row in components)
         expected = money(quantity * per_share_ev - fixed)
     audit = {
         "quantity": Metric(

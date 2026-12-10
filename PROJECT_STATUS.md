@@ -7,7 +7,7 @@ The local release is a working research, education and simulation workspace. It 
 | Area | Implemented |
 | --- | --- |
 | Foundation | Next.js terminal and landing, FastAPI, PostgreSQL/SQLite migrations, Argon2id credentials, revocable sessions, demo, onboarding, preferences and account deletion |
-| Market research | NSE instrument search, candles and volume, data provenance, watchlist, heatmap and indicator/regime analysis on labeled synthetic or explicitly supplied historical CSV data |
+| Market research | NSE instrument search, candles and volume, data provenance, watchlist, heatmap, scanner filters and indicator/regime analysis on labeled synthetic or explicitly supplied historical CSV data |
 | Trade research | Pre-trade refusal when evidence is insufficient, long-side hypothetical planning, transaction and adverse execution assumptions, expiry expectancy, expandable audits |
 | Strategy research | Seven causal rules, daily event-based backtests, trade history and equity curves, development/holdout comparisons, validation issues and cost sensitivity, bounded Optuna search |
 | Models | Three-horizon calibrated logistic baseline, chronological purging, walk-forward and separate holdout metrics, reliability bins, output withheld pending validation |
@@ -18,11 +18,11 @@ The local release is a working research, education and simulation workspace. It 
 
 ## Verification
 
-- Backend calculation, engine and API suite passed 23 tests, including the required ₹449.50 expectancy fixture, property-based sizing, concurrent idempotency, account isolation and replay cursor isolation.
+- Backend calculation, engine and API suite passed 26 tests, including the required ₹449.50 expectancy fixture, property-based sizing, concurrent idempotency, account isolation and replay cursor isolation.
 - Three frontend unit tests, strict TypeScript, ESLint, Ruff and the Next.js production build passed locally.
 - Applied Alembic migration `0001_workspace` to local SQLite and a dedicated PostgreSQL database. The local app is serving the PostgreSQL-backed API on port 8001 through the Next.js proxy on port 3000.
 - npm and Python runtime dependency audits returned no known vulnerabilities at the time of the check.
-- Local Playwright browser runs were blocked before page execution: Chromium could not register its macOS Mach rendezvous port and Firefox aborted on launch. The in-app browser connection timed out. Browser acceptance journeys are also in the GitHub Actions workflow.
+- Local Playwright browser runs were blocked before page execution: Chromium could not register its macOS Mach rendezvous port and Firefox aborted on launch. The in-app browser connection timed out. All four Chromium browser journeys passed on GitHub Actions after scoping the command-palette selector.
 - A live HTTP smoke test passed through the Next.js proxy into PostgreSQL for sessions, charts, the financial fixture, paper reconciliation, quiz persistence, replay, strategy comparison, predictions, optimization, exchange and mentor.
 - Docker is unavailable on this host. Compose configuration is provided for an environment with Docker.
 
@@ -36,4 +36,4 @@ The local release is a working research, education and simulation workspace. It 
 - Paper limit/stop/target orders and reservations, licensed historical replay, live notifications, shared rate limiting, Redis worker queue, WebSockets, and production monitoring.
 - Public deployment requires approval and production identity, licensing, regulatory and operational review.
 
-Next milestone is validating browser acceptance in CI, then completing venue-aware data contracts and production authentication.
+Next milestone is completing venue-aware data contracts and production authentication.

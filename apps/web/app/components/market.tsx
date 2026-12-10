@@ -72,6 +72,8 @@ const indicatorNames = {
   bollinger_upper: "Bollinger upper", bollinger_lower: "Bollinger lower", support: "Prior 20-session support",
   resistance: "Prior 20-session resistance", volatility: "Annualized volatility", volatility_regime: "Volatility regime",
   rolling_vwap_proxy: "20-session VWAP proxy", relative_strength_20: "Relative strength vs Nifty",
+  adx14: "ADX (14)", stochastic_k: "Stochastic %K", stochastic_d: "Stochastic %D",
+  macd_signal: "MACD signal", macd_histogram: "MACD histogram", liquidity_regime: "Liquidity regime",
   liquidity_proxy: "Average daily traded value proxy", breakout: "Close above prior resistance",
 };
 
@@ -103,5 +105,34 @@ export function Market({ symbol, setSymbol, mode, beginner }: { symbol: string; 
         const value = stock.technical[key];
         return <div key={key}><dt>{label}</dt><dd>{typeof value === "number" ? (["volatility", "relative_strength_20"].includes(key) ? pct(value) : number(value)) : typeof value === "boolean" ? (value ? "Yes" : "No") : value ?? "—"}</dd></div>;
       })}</dl><p className="muted small">Company fundamentals, news and sentiment are unavailable from this data source.</p></section></div>}
+  </>;
+}
+
+type Scan = { candidates: (Quote & { reasons: string[] })[]; unavailable: Universe["unavailable"]; validation: string };
+const conditions = { all: "All equities", breakout: "Breakout", momentum: "Momentum", "unusual-volume": "Unusual volume",
+  downtrend: "Downtrend", "high-volatility": "High volatility" };
+export function Scanner({ mode, openMarket }: { mode: string; openMarket: (symbol: string) => void }) {
+  const [condition, setCondition] = useState("all");
+  const [sector, setSector] = useState("");
+  const [order, setOrder] = useState("change");
+  const [watchedOnly, setWatchedOnly] = useState(false);
+  const watch = useQuery({ queryKey: ["watchlist"], queryFn: () => api<string[]>("/watchlist") });
+  const scan = useQuery({ queryKey: ["scan", mode, condition, sector, order],
+    queryFn: () => api<Scan>(`/scanner?${new URLSearchParams({ mode, condition, sector, order_by: order })}`) });
+  const candidates = scan.data?.candidates.filter(item => !watchedOnly || watch.data?.includes(item.symbol)) ?? [];
+  return <><PageHeading title="Opportunity scanner" subtitle="Filter observed price, trend and volume conditions across the research universe." />
+    <div className="panel controls">
+      <label>Condition<select value={condition} onChange={event => setCondition(event.target.value)}>{Object.entries(conditions).map(([key,label]) => <option value={key} key={key}>{label}</option>)}</select></label>
+      <label>Sector<select value={sector} onChange={event => setSector(event.target.value)}><option value="">All sectors</option>{["Banking","Energy","Technology","Telecom"].map(item => <option key={item}>{item}</option>)}</select></label>
+      <label>Sort by<select value={order} onChange={event => setOrder(event.target.value)}><option value="change">Daily change</option><option value="relative_volume">Relative volume</option><option value="volatility">Volatility</option><option value="symbol">Symbol</option></select></label>
+      <label className="checkbox"><input type="checkbox" checked={watchedOnly} onChange={event => setWatchedOnly(event.target.checked)} /> My watchlist only</label>
+    </div>
+    <section className="panel"><div className="block-heading"><div><h2>Research observations</h2><p>{scan.data?.validation ?? "Causal daily data"}</p></div><span className="pill">{mode}</span></div>
+      <Load pending={scan.isPending} error={scan.error} />
+      {scan.data && (candidates.length ? <div className="table-scroll"><table><thead><tr>{["Symbol","Close","Daily change","Regime","Relative volume","Volatility","Why it appears","As of"].map(heading => <th key={heading}>{heading}</th>)}</tr></thead>
+        <tbody>{candidates.map(item => <tr key={item.symbol}><td><button className="table-symbol" onClick={() => openMarket(item.symbol)}>{item.symbol}<small>{item.name}</small></button></td>
+          <td>{inr(item.close)}</td><td><Change change={item.change} /></td><td>{item.regime}</td><td>{number(item.relative_volume)}</td><td>{pct(item.volatility)}</td><td>{item.reasons.join(" · ")}</td><td>{item.data.as_of}</td></tr>)}</tbody></table></div>
+        : <p className="inset muted">{scan.data.unavailable.length ? scan.data.unavailable[0].reason : "No equities match these conditions."}</p>)}
+    </section>
   </>;
 }

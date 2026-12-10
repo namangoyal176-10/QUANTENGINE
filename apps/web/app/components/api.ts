@@ -31,7 +31,7 @@ export type Stock = {
   symbol: string; name: string; sector: string; close: number; change: number; data: DataSource;
   candles: Candle[]; technical: Record<string, number | string | boolean | null>;
 };
-export type Quote = Omit<Stock, "candles" | "technical"> & { regime: string; relative_volume: number | null; breakout: boolean };
+export type Quote = Omit<Stock, "candles" | "technical"> & { regime: string; relative_volume: number | null; volatility: number | null; breakout: boolean };
 export type Profile = { name: string; mode: "beginner" | "professional"; experience?: string; objective?: string; interests?: string;
   market?: string; notifications?: boolean; starting_capital?: number; style?: string; risk_pct?: number };
 export type Session = { email: string | null; demo: boolean; profile: Partial<Profile>; admin: boolean };
