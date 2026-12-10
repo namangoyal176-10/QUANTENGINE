@@ -18,11 +18,20 @@ export QUANTENGINE_API_URL="${QUANTENGINE_API_URL:-http://127.0.0.1:$api_port}"
 npm --prefix apps/web run build
 .venv/bin/python -m uvicorn quantengine.main:app --host 127.0.0.1 --port "$api_port" &
 api_pid=$!
-trap 'kill "$api_pid" 2>/dev/null || true' EXIT
+worker_pid=""
+cleanup() {
+  if [[ -n "$worker_pid" ]]; then kill "$worker_pid" 2>/dev/null || true; fi
+  kill "$api_pid" 2>/dev/null || true
+}
+trap cleanup EXIT
 for attempt in {1..50}; do
   kill -0 "$api_pid" 2>/dev/null || { echo "QuantEngine API failed to start on port $api_port." >&2; exit 1; }
   if curl -fsS --max-time 1 "http://127.0.0.1:$api_port/health" >/dev/null 2>&1; then break; fi
   sleep 0.2
 done
 curl -fsS --max-time 2 "http://127.0.0.1:$api_port/health" >/dev/null
+if [[ -n "${QUANTENGINE_UPSTOX_ACCESS_TOKEN:-}" && -n "${QUANTENGINE_UPSTOX_OWNER_ID:-}" ]]; then
+  .venv/bin/python -m quantengine.market_worker &
+  worker_pid=$!
+fi
 npm --prefix apps/web run start -- --hostname 127.0.0.1 --port "$web_port"

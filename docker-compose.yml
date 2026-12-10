@@ -18,7 +18,11 @@ services:
       dockerfile: infrastructure/api.Dockerfile
     environment:
       QUANTENGINE_DATABASE_URL: postgresql+psycopg://quantengine:${QUANTENGINE_POSTGRES_PASSWORD}@db/quantengine
-      QUANTENGINE_ORIGINS: http://localhost:3000,http://127.0.0.1:3000
+      QUANTENGINE_ORIGINS: ${QUANTENGINE_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
+      QUANTENGINE_SECURE_COOKIE: ${QUANTENGINE_SECURE_COOKIE:-0}
+      QUANTENGINE_UPSTOX_OWNER_ID: ${QUANTENGINE_UPSTOX_OWNER_ID:-}
+      QUANTENGINE_UPSTOX_ACCESS_TOKEN: ${QUANTENGINE_UPSTOX_ACCESS_TOKEN:-}
+      QUANTENGINE_UPSTOX_QUOTE_ENTITLEMENT: ${QUANTENGINE_UPSTOX_QUOTE_ENTITLEMENT:-snapshot}
     depends_on:
       db:
         condition: service_healthy
@@ -29,6 +33,20 @@ services:
       interval: 5s
       timeout: 3s
       retries: 12
+  market-worker:
+    profiles: ["live"]
+    build:
+      context: .
+      dockerfile: infrastructure/api.Dockerfile
+    command: ["python", "-m", "quantengine.market_worker"]
+    restart: unless-stopped
+    environment:
+      QUANTENGINE_DATABASE_URL: postgresql+psycopg://quantengine:${QUANTENGINE_POSTGRES_PASSWORD}@db/quantengine
+      QUANTENGINE_UPSTOX_OWNER_ID: ${QUANTENGINE_UPSTOX_OWNER_ID:-}
+      QUANTENGINE_UPSTOX_ACCESS_TOKEN: ${QUANTENGINE_UPSTOX_ACCESS_TOKEN:-}
+    depends_on:
+      api:
+        condition: service_healthy
   web:
     build:
       context: .

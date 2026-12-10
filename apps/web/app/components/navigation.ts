@@ -1,7 +1,7 @@
 export type WorkspaceMode = "beginner" | "professional";
 
 export const terminalSections = new Set([
-  "overview", "beginner", "professional", "getting-started", "market-data", "markets", "scanner", "pretrade",
+  "overview", "beginner", "professional", "getting-started", "live-market", "market-data", "markets", "scanner", "pretrade",
   "planner", "strategies", "backtesting", "prediction", "academy", "paper", "replay", "journal", "settings",
   "exchange", "risk", "optimization", "mentor",
 ]);

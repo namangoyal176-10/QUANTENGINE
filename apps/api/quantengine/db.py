@@ -138,6 +138,7 @@ class MarketInstrument(Base):
     instrument_key: Mapped[str] = mapped_column(String(120), unique=True)
     exchange: Mapped[str] = mapped_column(String(10))
     kind: Mapped[str] = mapped_column(String(12))
+    index_memberships: Mapped[list | None] = mapped_column(JSON, nullable=True)
     synced_at: Mapped[int] = mapped_column(BigInteger)
 
 
@@ -180,3 +181,11 @@ class ShadowForecast(Base):
     payload: Mapped[dict] = mapped_column(JSON)
     outcome: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     created: Mapped[int] = mapped_column(BigInteger)
+
+
+class LiveMarketState(Base):
+    __tablename__ = "live_market_state"
+    account_id: Mapped[str] = mapped_column(ForeignKey("accounts.id", ondelete="CASCADE"), primary_key=True)
+    channel: Mapped[str] = mapped_column(String(20), primary_key=True)
+    payload: Mapped[dict] = mapped_column(JSON)
+    updated: Mapped[int] = mapped_column(BigInteger)

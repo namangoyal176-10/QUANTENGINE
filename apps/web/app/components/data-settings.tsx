@@ -6,11 +6,12 @@ import Link from "next/link";
 
 import { api, type DataSource } from "./api";
 import { Load, PageHeading } from "./market";
+import { useLiveMarket } from "./live-market";
 
 type Quality = { observations: number; first_session: string; last_session: string; age_days: number;
   stale: boolean; weekday_gaps_including_holidays: number; zero_volume_sessions: number; large_close_moves: number };
 type Import = { symbol: string; source: string; synced_at: number; version: string; quality: Quality };
-export type Instrument = { symbol: string; name: string; sector: string; exchange: string; kind: string;
+export type Instrument = { symbol: string; name: string; sector: string; exchange: string; kind: string; index_memberships?: string[] | null;
   coverage: { demo: boolean; imported_as_of: string | null; server_csv_detected: boolean; upstox: string } };
 export type Catalogue = { items: Instrument[]; total: number; offset: number; sectors: string[] };
 type Status = { demo_count: number; catalogue_count: number; catalogue_synced_at: number | null; upstox: boolean;
@@ -40,6 +41,8 @@ export function DataSettings({ symbol, setSymbol, mode, setMode, openMarket, wor
   const [query, setQuery] = useState("");
   const search = useDeferredValue(query);
   const [sector, setSector] = useState("");
+  const [index, setIndex] = useState("");
+  const worker = useLiveMarket("upstox", Boolean(status.data?.upstox));
   const [offset, setOffset] = useState(0);
   const [source, setSource] = useState("");
   const [file, setFile] = useState<File>();
@@ -48,8 +51,8 @@ export function DataSettings({ symbol, setSymbol, mode, setMode, openMarket, wor
   const [message, setMessage] = useState("");
   const [error, setError] = useState<Error | null>(null);
   const [result, setResult] = useState<ProviderResult>();
-  const catalogue = useQuery({ queryKey: ["catalogue", "settings", search, sector, offset],
-    queryFn: () => api<Catalogue>(`/market-data/catalogue?${new URLSearchParams({ q: search, sector, offset: String(offset), limit: "20" })}`) });
+  const catalogue = useQuery({ queryKey: ["catalogue", "settings", search, sector, index, offset],
+    queryFn: () => api<Catalogue>(`/market-data/catalogue?${new URLSearchParams({ q: search, sector, index, offset: String(offset), limit: "20" })}`) });
   async function perform(operation: () => Promise<void>) {
     setBusy(true); setError(null); setMessage("");
     try { await operation(); }
@@ -100,8 +103,19 @@ export function DataSettings({ symbol, setSymbol, mode, setMode, openMarket, wor
           <div><dt>Available timeframes</dt><dd>{status.data.timeframes[mode]?.join(", ") || "—"}</dd></div>
         </dl>}
         {status.data?.checks[mode]?.error && !result && <p className="muted small">{status.data.checks[mode].error}</p>}
-        <details><summary>Configure private Upstox</summary><p className="muted">Create your personal Analytics Token through Upstox. Set <code>QUANTENGINE_UPSTOX_ACCESS_TOKEN</code> and <code>QUANTENGINE_UPSTOX_OWNER_ID</code> in the server’s <code>.env</code>, then restart QuantEngine. Keep the token out of chat, browser forms and Git.</p>
-          {workspaceId && <p>Your workspace ID <code>{workspaceId}</code></p>}<a className="text-link" href="https://github.com/namangoyal176-10/QUANTENGINE#private-upstox-market-data" target="_blank" rel="noreferrer">Open provider setup guide</a></details>
+        <details open={mode === "upstox"}><summary>Configure private Upstox</summary>
+          <ol>
+            <li>Sign in to <a className="text-link" href="https://account.upstox.com/developer/apps" target="_blank" rel="noreferrer">Upstox Developer Apps</a>, open Analytics, and generate a read-only Analytics Token.</li>
+            <li>Set <code>QUANTENGINE_UPSTOX_ACCESS_TOKEN</code> in the backend and worker secret environment. Set <code>QUANTENGINE_UPSTOX_OWNER_ID</code> to your registered workspace ID.</li>
+            <li>Restart the API and the market worker. Choose Private Upstox and test historical REST access. Check WebSocket status during an exchange session.</li>
+          </ol>
+          {workspaceId && <p>Your workspace ID <code>{workspaceId}</code></p>}
+          <p className="muted small">Store the token in the local server’s untracked .env file or your host’s secret manager. The Analytics Token flow requires no client ID, client secret or callback URL.</p>
+          {worker.data && <dl className="stats-list"><div><dt>WebSocket worker</dt><dd>{worker.data.feed_connected ? "Connected" : "Disconnected"}</dd></div>
+            <div><dt>Last provider frame</dt><dd>{worker.data.feed_as_of ? time(Date.parse(worker.data.feed_as_of) / 1000) : "—"}</dd></div>
+            <div><dt>Index membership lists loaded by the worker</dt><dd>{worker.data.membership_lists.join(", ") || "None available"}</dd></div></dl>}
+          <a className="text-link" href="https://github.com/namangoyal176-10/QUANTENGINE#continuous-private-market-intelligence" target="_blank" rel="noreferrer">Open worker setup guide</a>
+        </details>
       </section>
       <section className="panel inset stack"><div><h2>Import historical OHLCV</h2><p className="muted">Upload one authorized daily CSV per symbol, ordered oldest first. The import replaces that symbol’s previous private file only after validation succeeds.</p></div>
         <a className="text-link" href="/api/market-data/template" download>Download CSV template</a>
@@ -132,11 +146,14 @@ export function DataSettings({ symbol, setSymbol, mode, setMode, openMarket, wor
       })}>Refresh instrument master</button></div>
       <div className="controls"><label>Find company or symbol<input value={query} onChange={event => { setQuery(event.target.value); setOffset(0); }} /></label>
         <label>Sector<select value={sector} onChange={event => { setSector(event.target.value); setOffset(0); }}><option value="">All sectors</option>
-          {catalogue.data?.sectors.map(item => <option key={item}>{item}</option>)}</select></label></div>
+          {catalogue.data?.sectors.map(item => <option key={item}>{item}</option>)}</select></label>
+        <label>Index membership<select value={index} onChange={event => { setIndex(event.target.value); setOffset(0); }}>
+          <option value="">All instruments</option><option value="NIFTY50">Nifty 50</option><option value="NIFTY100">Nifty 100</option><option value="NIFTY500">Nifty 500</option>
+        </select></label></div>
       <Load pending={catalogue.isPending} error={catalogue.error} />
       {catalogue.data && <><div className="table-scroll"><table><thead><tr><th>Company</th><th>Sector</th><th>Exchange</th><th>Data coverage</th></tr></thead>
-        <tbody>{catalogue.data.items.map(item => <tr key={item.symbol}><td><button type="button" className="table-symbol" onClick={() => setSymbol(item.symbol)}>{item.symbol}<small>{item.name}</small></button></td><td>{item.sector}</td><td>{item.exchange}</td><td><Coverage instrument={item} /></td></tr>)}</tbody></table></div>
-        <div className="chart-footer"><span>{catalogue.data.total} matches</span><div className="segments"><button disabled={!offset} onClick={() => setOffset(current => current - 20)}>Previous</button>
+        <tbody>{catalogue.data.items.map(item => <tr key={item.symbol}><td><button type="button" className="table-symbol" onClick={() => setSymbol(item.symbol)}>{item.symbol}<small>{item.name}</small></button>{!!item.index_memberships?.length && <small className="muted">{item.index_memberships.join(" · ")}</small>}</td><td>{item.sector}</td><td>{item.exchange}</td><td><Coverage instrument={item} /></td></tr>)}</tbody></table></div>
+        <div className="chart-footer"><span>{catalogue.data.total} matches{index && !catalogue.data.total ? " · No verified members for this filter" : ""}</span><div className="segments"><button disabled={!offset} onClick={() => setOffset(current => current - 20)}>Previous</button>
           <button disabled={offset + 20 >= catalogue.data.total} onClick={() => setOffset(current => current + 20)}>Next</button></div></div></>}
       {!workspaceId && <Link className="text-link" href="/register">Create an account for private imports</Link>}
     </section>

@@ -32,3 +32,10 @@ Public actionable trade recommendations, unvalidated probability releases, real-
 - The Beginner dashboard shows learning progress and resumes the next lesson, with a getting-started guide, plain-language analytics and guided paper trading. The Professional dashboard adds direct routes to strategy verification, audited trade calculations and model diagnostics.
 - Header and sidebar selectors update only the account's saved workspace mode. They reuse the existing session, wallet, watchlist, trades, portfolio, provider selection and learning records.
 - Protected feature links preserve their intended destination through authentication. Both modes use the same validated backend and continue withholding unvalidated forecasts. Authorized live prices and independently validated trade probabilities remain subject to the existing data and evidence requirements.
+
+## Continuous private market intelligence
+
+- Both workspace modes share Live Market, including exchange status, index levels, observed gainers and losers, sector coverage, licensed news, freshness timestamps, and daily hypothetical strategy research.
+- Dedicated PostgreSQL-backed worker uses Upstox exchange timings and holidays, V3 binary WebSocket frames, bounded reconnect backoff, and a read-only Analytics Token. It keeps quote timestamps through reconnects and never publishes stale, historical, or synthetic data as live.
+- Daily completed candles drive strategy-rule alerts, audited hypothetical trade levels, model drift checks, and gated prospective records. Accuracy remains empty until enough completed candles exist to resolve recorded trials. Current probabilities remain withheld pending independent evidence.
+- The expanded catalogue records verified Nifty 50, Nifty 100, and Nifty 500 memberships where constituent files and identifiers are available. Compose includes an opt-in persistent worker; the live feed and all associated observations remain owner-only. The public demo and virtual order engine remain separate.

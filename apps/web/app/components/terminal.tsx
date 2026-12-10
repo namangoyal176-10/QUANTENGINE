@@ -12,13 +12,14 @@ import { Brand } from "./brand";
 import { DemoButton } from "./landing";
 import { DataSettings, type Catalogue } from "./data-settings";
 import { Dashboard, Market, Scanner } from "./market";
+import { LiveDashboard, useLiveMarket } from "./live-market";
 import { Planner, Prediction, StrategyLab } from "./research";
 import { Academy, Journal, Paper, Replay, SettingsPage } from "./workspace";
 import { Exchange, Mentor, Optimizer, PortfolioRisk } from "./tools";
 
 const professionalNav: { label: string; items: [string, string, LucideIcon][] }[] = [
   { label: "Workspace", items: [
-    ["overview", "Dashboard", LayoutDashboard], ["market-data", "Market Data Settings", Settings], ["markets", "Market Analysis", CandlestickChart], ["scanner", "Opportunity scanner", ScanLine], ["pretrade", "Pre-trade intelligence", Target], ["planner", "Trade planner", ListChecks],
+    ["overview", "Dashboard", LayoutDashboard], ["live-market", "Live Market", Activity], ["market-data", "Market Data Settings", Settings], ["markets", "Market Analysis", CandlestickChart], ["scanner", "Opportunity scanner", ScanLine], ["pretrade", "Pre-trade intelligence", Target], ["planner", "Trade planner", ListChecks],
   ] },
   { label: "Research", items: [
     ["strategies", "Trading Strategies", FlaskConical], ["optimization", "Strategy optimizer", SlidersHorizontal], ["backtesting", "Backtesting", Activity], ["prediction", "AI Predictions", Activity], ["academy", "Trading academy", BookOpen], ["mentor", "Trading mentor", MessageSquareText],
@@ -33,7 +34,7 @@ const beginnerNav: typeof professionalNav = [
     ["academy", "Trading academy", BookOpen], ["mentor", "Trading mentor", MessageSquareText],
   ] },
   { label: "Research and practice", items: [
-    ["markets", "Market Analysis", CandlestickChart], ["pretrade", "Pre-trade intelligence", Target],
+    ["live-market", "Live Market", Activity], ["markets", "Market Analysis", CandlestickChart], ["pretrade", "Pre-trade intelligence", Target],
     ["planner", "Trade planner", ListChecks], ["paper", "Paper trading", Wallet],
     ["journal", "Trading journal", BookOpen], ["prediction", "Prediction basics", Activity],
   ] },
@@ -95,6 +96,7 @@ export function Terminal({ page, lesson }: { page: string; lesson?: string }) {
   const [preferencesReady, setPreferencesReady] = useState(false);
   const [palette, setPalette] = useState(false);
   const [notice, setNotice] = useState(false);
+  const liveAlerts = useLiveMarket(mode, notice && mode === "upstox");
   const [sidebar, setSidebar] = useState(false);
   const [compact, setCompact] = useState(false);
   const [search, setSearch] = useState("");
@@ -181,7 +183,7 @@ export function Terminal({ page, lesson }: { page: string; lesson?: string }) {
         <button className="icon-button" aria-label="Notifications" aria-expanded={notice} onClick={() => setNotice(value => !value)}><Bell size={18} /></button>
         <Link className="avatar" title="Account settings" aria-label="Account settings" href="/terminal/settings">{name.slice(0, 2).toUpperCase()}</Link></div>
       </header>
-      {notice && <section className="panel notification"><div className="row"><h3>Notifications</h3><button className="icon-button" aria-label="Close notifications" onClick={() => setNotice(false)}><X size={17} /></button></div><p className="muted">Automated alerts are unavailable in this build. Paper fills appear in the trading journal.</p><Link href="/terminal/journal" className="text-link" onClick={() => setNotice(false)}>Open journal <ArrowRight size={14} /></Link></section>}
+      {notice && <section className="panel notification"><div className="row"><h3>Notifications</h3><button className="icon-button" aria-label="Close notifications" onClick={() => setNotice(false)}><X size={17} /></button></div>{liveAlerts.data?.daily?.alerts.length ? <ul>{liveAlerts.data.daily.alerts.map(alert => <li key={alert.symbol}><strong>{alert.symbol}</strong> · {alert.message}</li>)}</ul> : <p className="muted">No completed-session research alerts. Paper fills appear in the trading journal.</p>}<Link href="/terminal/journal" className="text-link" onClick={() => setNotice(false)}>Open journal <ArrowRight size={14} /></Link></section>}
       <main className="terminal-main">
         <div className="context-bar"><span><span className="status-dot" /> {user.demo ? "ISOLATED DEMO" : "RESEARCH WORKSPACE"}</span><label>Research data <span className="select-icon"><select aria-label="Research data" value={activeMode} onChange={event => chooseMode(event.target.value)}><option value="synthetic">Synthetic demonstration</option><option value="historical">Authorized historical CSV</option><option value="upstox">Private Upstox{integrations.data?.upstox ? "" : " (setup required)"}</option></select><ChevronDown size={13} /></span></label></div>
         {modeError && <p role="alert" className="error inset">{modeError}</p>}
@@ -189,6 +191,7 @@ export function Terminal({ page, lesson }: { page: string; lesson?: string }) {
           ? <BeginnerDashboard name={name} mode={activeMode} openSearch={() => setPalette(true)} switchToDemo={switchToDemo} />
           : <Dashboard name={name} mode={activeMode} openMarket={openMarket} switchToDemo={switchToDemo} />)}
         {page === "getting-started" && <GettingStarted />}
+        {page === "live-market" && <LiveDashboard mode={activeMode} beginner={beginner} openMarket={openMarket} switchToDemo={switchToDemo} selectUpstox={() => chooseMode("upstox")} />}
         {page === "scanner" && <Scanner mode={activeMode} openMarket={openMarket} />}
         {page === "market-data" && <DataSettings {...research} setSymbol={chooseSymbol} setMode={chooseMode} openMarket={openMarket} workspaceId={user.workspace_id} />}
         {page === "markets" && <Market {...research} switchToDemo={switchToDemo} setSymbol={chooseSymbol} beginner={beginner} />}

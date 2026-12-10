@@ -140,11 +140,11 @@ export function Market({ symbol, setSymbol, mode, beginner, switchToDemo }: { sy
   const period = mode !== "upstox" && ["15m", "1h"].includes(chartPeriod) ? "daily" : chartPeriod;
   const [error, setError] = useState("");
   const client = useQueryClient();
-  const result = useQuery({ queryKey: ["stock", symbol, mode, limit, period], queryFn: () => api<Stock>(`/stocks/${encodeURIComponent(symbol)}?mode=${mode}&limit=${limit}&period=${period}`) });
+  const result = useQuery({ queryKey: ["stock", symbol, mode, limit, period], refetchInterval: mode === "upstox" && period === "daily" ? 15000 : false, queryFn: () => api<Stock>(`/stocks/${encodeURIComponent(symbol)}?mode=${mode}&limit=${limit}&period=${period}`) });
   const watch = useQuery({ queryKey: ["watchlist"], queryFn: () => api<string[]>("/watchlist") });
   const watched = watch.data?.includes(symbol) ?? false;
-  const quote = useQuery({ queryKey: ["broker-quote", symbol], enabled: mode === "upstox",
-    queryFn: () => api<{ price: number; as_of: string; source: string; classification?: string }>(`/stocks/${encodeURIComponent(symbol)}/quote`) });
+  const quote = useQuery({ queryKey: ["broker-quote", symbol], enabled: mode === "upstox", refetchInterval: mode === "upstox" ? 15000 : false,
+    queryFn: () => api<{ price: number; as_of: string; volume?: number | null; source: string; classification?: string }>(`/stocks/${encodeURIComponent(symbol)}/quote`) });
   const [showEvents, setShowEvents] = useState(false);
   const events = useQuery({ queryKey: ["market-events", symbol], enabled: mode === "upstox" && showEvents,
     queryFn: () => api<{ actions: { name: string; date: string; ratio: string | null }[] | null;
@@ -161,7 +161,7 @@ export function Market({ symbol, setSymbol, mode, beginner, switchToDemo }: { sy
       <label>Candle timeframe<select value={period} onChange={event => setPeriod(event.target.value)}><option value="daily">Daily</option><option value="weekly">Weekly</option><option value="monthly">Monthly</option>{mode === "upstox" && <><option value="15m">15 minutes</option><option value="1h">1 hour</option></>}</select></label>
       <button className="button secondary" onClick={toggleWatch}><Star size={16} fill={watched ? "currentColor" : "none"} />{watched ? "Remove from watchlist" : "Add to watchlist"}</button></div>
     {mode === "upstox" && <section className="panel inset top-gap"><h2>Latest provider quote</h2><Load pending={quote.isPending} error={quote.error} />
-      {quote.data && <p>{inr(quote.data.price)} · Last trade {new Date(quote.data.as_of).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", timeZoneName: "short" })} · {quote.data.source} · {quote.data.classification ?? "provider snapshot"}</p>}
+      {quote.data && <p>{inr(quote.data.price)} · Last trade {new Date(quote.data.as_of).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", timeZoneName: "short" })} · {quote.data.source} · {quote.data.classification ?? "provider snapshot"}{quote.data.volume != null && ` · Session volume ${number(quote.data.volume)}`}</p>}
       <button className="button secondary" onClick={() => void quote.refetch()}>Refresh quote</button></section>}
     {mode === "upstox" && <section className="panel inset top-gap"><button className="button secondary" onClick={() => setShowEvents(value => !value)}>{showEvents ? "Hide" : "Show"} corporate actions and holidays</button>
       {showEvents && <><Load pending={events.isPending} error={events.error} />{events.data?.errors.map(item => <p className="muted" key={item}>{item}</p>)}
@@ -174,6 +174,7 @@ export function Market({ symbol, setSymbol, mode, beginner, switchToDemo }: { sy
         <div className="segments" aria-label="Candle range">{[20, 60, 120, 250].map(item => <button className={limit === item ? "selected" : ""} key={item} onClick={() => setLimit(item)}>{item}{period === "daily" ? "D" : period === "weekly" ? "W" : period === "monthly" ? "M" : " bars"}</button>)}</div></div>
       <div className="quote-line"><div><strong>{inr(stock.close)}</strong><Change change={stock.change} /></div><span className="pill">{stock.data.kind}</span></div>
       <MarketChart candles={stock.candles} simple={beginner} label={beginner ? `${period === "daily" ? "Daily" : period} candlestick chart` : period === "daily" ? undefined : `${period} candlestick and volume chart`} />
+      {stock.partial_candle && <p className="inset muted small">The latest daily candle and indicators are provisional · {stock.partial_candle.classification} · {new Date(stock.partial_candle.as_of).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", timeZoneName: "short" })}</p>}
       {period !== "daily" && <p className="inset muted small">The latest chart bucket may be partial. Technical indicators use completed daily candles.</p>}<div className="chart-footer"><span>{stock.data.source}</span><span>As of {stock.data.as_of}</span></div>
     </section><section className="panel inset"><h2>{beginner ? "Chart signals" : "Technical indicators"}</h2>
       {beginner && <p className="muted small">Each candle shows where a session opened and closed, and the highest and lowest prices it reached. RSI measures price momentum. ATR estimates a typical day’s range. Relative volume compares shares traded with their recent average.</p>}

@@ -13,6 +13,7 @@ from sqlalchemy import delete, func, or_, select, text
 from engines import catalogue, market_data, upstox
 from quantengine.auth import current, rate_limit, timestamp
 from quantengine.db import HistoricalImport, MarketInstrument, ProviderCheck, transaction
+from quantengine.live_state import completed_date
 
 router = APIRouter(prefix="/market-data", tags=["market data"])
 Mode = Literal["synthetic", "historical", "upstox"]
@@ -53,7 +54,10 @@ def legacy_symbols():
 
 
 def catalogue_item(item):
-    return {key: getattr(item, key) for key in ("symbol", "name", "sector", "instrument_key", "exchange", "kind")}
+    return {
+        key: getattr(item, key)
+        for key in ("symbol", "name", "sector", "instrument_key", "exchange", "kind", "index_memberships")
+    }
 
 
 def fallback(symbol):
@@ -65,6 +69,7 @@ def fallback(symbol):
         "exchange": "NSE",
         "kind": "index" if symbol == "NIFTY50" else "equity",
         "instrument_key": upstox.KEYS.get(symbol),
+        "index_memberships": None,
     }
 
 
@@ -124,7 +129,12 @@ class Feed:
             elif self.mode == "upstox":
                 if not instrument["instrument_key"]:
                     raise LookupError("No Upstox identifier for this instrument")
-                result = upstox.history(symbol, instrument_key=instrument["instrument_key"], refresh=refresh)
+                result = upstox.history(
+                    symbol,
+                    instrument_key=instrument["instrument_key"],
+                    refresh=refresh,
+                    completed_through=completed_date(self.db_engine, self.account.id),
+                )
             else:
                 if symbol not in market_data.INSTRUMENTS:
                     raise LookupError(
@@ -157,13 +167,29 @@ class Feed:
         return list(market_data.INSTRUMENTS)
 
 
-def refresh_catalogue(engine, instruments):
+def refresh_catalogue(engine, instruments, memberships=None):
+    memberships = memberships or {}
     with transaction(engine, write=True) as db:
         if engine.dialect.name == "postgresql":
             db.execute(text("LOCK TABLE market_instruments IN SHARE ROW EXCLUSIVE MODE"))
+        previous = {item.instrument_key: item for item in db.scalars(select(MarketInstrument))}
+        updated = []
+        for row in instruments.values():
+            key = row["instrument_key"]
+            old = previous.get(key)
+            existing = old.index_memberships or [] if old else []
+            indexes = sorted(
+                {index for index in existing if index not in memberships}
+                | {index for index, values in memberships.items() if key in values}
+            )
+            industry = next((values[key] for values in memberships.values() if values.get(key)), None)
+            sector = row["sector"]
+            if sector == "Unclassified":
+                sector = industry or (old.sector if old else sector)
+            updated.append({**row, "sector": sector, "index_memberships": indexes})
         db.execute(delete(MarketInstrument))
         checked = timestamp()
-        db.add_all(MarketInstrument(**row, synced_at=checked) for row in instruments.values())
+        db.add_all(MarketInstrument(**row, synced_at=checked) for row in updated)
     return checked
 
 
@@ -268,7 +294,7 @@ def refresh(request: Request):
         items = catalogue.download_master()
     except LookupError as exc:
         raise HTTPException(503, str(exc)) from exc
-    synced = refresh_catalogue(request.app.state.engine, items)
+    synced = refresh_catalogue(request.app.state.engine, items, catalogue.download_constituents())
     return {"instruments": len(items), "synced_at": synced}
 
 
@@ -307,6 +333,7 @@ def search(
     offset: int = Query(default=0, ge=0, le=10000),
     limit: int = Query(default=30, ge=1, le=80),
     demo_only: bool = False,
+    index: Literal["", "NIFTY50", "NIFTY100", "NIFTY500"] = "",
 ):
     account = account_for(request)
     query_text = q.strip().lower()
@@ -324,11 +351,19 @@ def search(
                 base = base.where(or_(*criteria))
             if sector:
                 base = base.where(MarketInstrument.sector == sector)
-            total = db.scalar(select(func.count()).select_from(base.subquery()))
-            data = [
-                catalogue_item(item)
-                for item in db.scalars(base.order_by(MarketInstrument.symbol).offset(offset).limit(limit))
-            ]
+            if index:
+                # The catalogue is bounded by the provider's equity master; keep SQLite and PostgreSQL parity.
+                matched = [
+                    item
+                    for item in db.scalars(base.order_by(MarketInstrument.symbol))
+                    if index in (item.index_memberships or [])
+                ]
+                total = len(matched)
+                records = matched[offset : offset + limit]
+            else:
+                total = db.scalar(select(func.count()).select_from(base.subquery()))
+                records = db.scalars(base.order_by(MarketInstrument.symbol).offset(offset).limit(limit))
+            data = [catalogue_item(item) for item in records]
             sectors = list(
                 db.scalars(select(MarketInstrument.sector).distinct().order_by(MarketInstrument.sector))
             )
@@ -344,7 +379,7 @@ def search(
                     or item["symbol"] == alias
                 )
             ]
-            total, data = len(filtered), filtered[offset : offset + limit]
+            total, data = (0, []) if index else (len(filtered), filtered[offset : offset + limit])
         imported = {}
         if account and not account.demo and data:
             imported = {

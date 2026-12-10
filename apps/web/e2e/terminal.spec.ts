@@ -381,3 +381,21 @@ test("sign-in from a protected feature returns to that feature and preserves pro
   await expect(page.getByRole("heading", { name: "Model evaluation" })).toBeVisible();
   await expect(page.getByRole("combobox", { name: "Workspace mode", exact: true })).toHaveValue("professional");
 });
+
+test("shared Live Market workspace keeps demos separate from private provider data", async ({ page }) => {
+  await demo(page);
+  await page.getByRole("link", { name: "Live Market", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Live Market" })).toBeVisible();
+  await expect(page.getByText("Demo Data", { exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Top gainers" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Prediction monitoring" })).toBeVisible();
+  await page.getByLabel("Research data").selectOption("upstox");
+  await expect(page.getByText("Disconnected", { exact: true })).toBeVisible();
+  await expect(page.getByText("Configure the owner account and read-only Analytics Token in Market Data Settings.")).toBeVisible();
+  await page.getByRole("button", { name: "Use demo data" }).click();
+  await expect(page.getByText("Demo Data", { exact: true })).toBeVisible();
+  await page.getByRole("combobox", { name: "Workspace mode", exact: true }).selectOption("beginner");
+  await page.getByRole("link", { name: "Live Market", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Daily market outlook" })).toBeVisible();
+  await expect(page.getByText("Demo Data", { exact: true })).toBeVisible();
+});

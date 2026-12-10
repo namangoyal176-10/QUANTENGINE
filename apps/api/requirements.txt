@@ -12,3 +12,5 @@ xgboost-cpu==3.4.1; sys_platform == "linux"
 xgboost==3.4.1; sys_platform != "linux"
 
 lightgbm==4.6.0
+protobuf==7.37.0
+websockets==17.4

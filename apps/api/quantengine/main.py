@@ -7,7 +7,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
-from quantengine import auth, forecasts, market_workspace, paper, research, workspace
+from quantengine import auth, forecasts, live_dashboard, market_workspace, paper, research, workspace
 from quantengine.db import engine
 
 
@@ -45,6 +45,7 @@ def create_app(database=engine):
     app.include_router(auth.router)
     app.include_router(research.router)
     app.include_router(market_workspace.router)
+    app.include_router(live_dashboard.router)
     app.include_router(forecasts.router)
     app.include_router(workspace.router)
     app.include_router(paper.router)

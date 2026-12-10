@@ -107,3 +107,35 @@ The AI Predictions page compares logistic regression, XGBoost and LightGBM. Conf
 - [Professional Dashboard](http://localhost:3000/terminal/professional) opens the market terminal, with shortcuts to strategy verification, the financial calculation auditor and prediction performance.
 - Choose a mode from the landing page, or use the header and sidebar selectors inside the workspace. The selected mode survives authentication and is stored on the account profile. Entering a protected feature through a landing card preserves that feature as the destination after signing in.
 - Guests can open either demo from its landing card. The demo is a separate session with ₹1,00,000 of starting virtual cash. Switching mode within a session keeps the same wallet, holdings, watchlist, fills and lessons. Both layouts use the same data-source selector, APIs and calculation engines.
+
+## Continuous private market intelligence
+
+Use **Live Market** in either workspace mode. With the synthetic source it shows demo observations. With authorized CSV it shows completed historical observations. With private Upstox it combines the exchange calendar, streamed quotes, available index and sector coverage, headlines, completed-session strategy research, and prospective prediction monitoring. Prices retain their provider timestamps. The API will only label a quote **Live Data** when the owner has declared a real-time entitlement, the market is open, the worker is connected, and a verified WebSocket trade update is fresh. Pre-open, missing feeds, disconnects, historical closes, and demo observations have distinct labels. The newest daily candle and its chart indicators may be provisional during trading. The strategy and model engines use completed, validated candles.
+
+### Set up the owner account
+
+1. Register and sign in to QuantEngine. Open **Market Data Settings → Configure private Upstox** and copy your workspace ID.
+2. Go to [Upstox Developer Apps](https://account.upstox.com/developer/apps), select **Analytics**, and generate a read-only [Analytics Token](https://upstox.com/developer/api-documentation/analytics-token/). The token supports authorized market data and WebSocket APIs. This flow requires one Analytics Token. It requires no API key, API secret, OAuth callback URL, or trading permissions.
+3. Set `QUANTENGINE_UPSTOX_ACCESS_TOKEN='your-token-here'` and `QUANTENGINE_UPSTOX_OWNER_ID='your-workspace-id'` in the local, ignored `.env` at the repository root, or in the API and worker services’ secret environment on your host. Set `QUANTENGINE_UPSTOX_QUOTE_ENTITLEMENT=live` only when the authorized feed supplies real-time quotes. The default is conservative. Restrict the local file with `chmod 600 .env`. Rotate the credential before its Upstox expiry and restart the API and worker after rotation.
+4. Start the API and web app. Run a separate worker using the same PostgreSQL database and owner settings. In Market Data Settings, choose **Private Upstox**, test a covered symbol, and confirm the displayed date is an exchange session. A successful historical REST test confirms historical access. To verify real-time streaming, open Live Market during an exchange session and check the latest provider frame and individual quote timestamps.
+
+Upstox allows personal research and private paper trading. Licensed observations and research are restricted to the configured broker account holder’s registered QuantEngine account. Public and demo users can use the synthetic dataset. Keep the database and backups private and review the [Upstox API usage policy](https://upstox.com/developer/api-documentation/api-usage-policy/) before deploying.
+
+### Start the worker
+
+For a native installation with PostgreSQL, `./scripts/run-local.sh` starts the web app, API, and market worker when the token and owner are configured. With a separately managed API, load the same `.env` and start the following worker command after applying migrations.
+
+```bash
+set -a
+source ./.env
+set +a
+PYTHONPATH=.:apps/api .venv/bin/python -m quantengine.market_worker
+```
+
+For Compose, use `docker compose --profile live up --build -d`. PostgreSQL persists in the configured volume. For cloud hosting, run the API and web containers with managed PostgreSQL. Run one always-on worker from the API image with command `python -m quantengine.market_worker`. Give the API and worker the same database URL and Upstox configuration. Run `alembic upgrade head` before starting the worker. A PostgreSQL advisory lock prevents duplicate workers against that database. Enable TLS, set `QUANTENGINE_SECURE_COOKIE=1` and configure the exact HTTPS origin in `QUANTENGINE_ORIGINS`. Keep the API and database on your private network. Monitor reconnects and the last provider frame in Market Data Settings.
+
+The worker refreshes metadata and the verified Nifty 50/100/500 constituent lists daily. It joins constituents to cash-equity identifiers by ISIN. If the publisher blocks downloads from your host, point `QUANTENGINE_INDEX_CONSTITUENTS_DIR` to authorized copies named `ind_nifty50list.csv`, `ind_nifty100list.csv`, and `ind_nifty500list.csv`. For containers, mount the directory read-only and pass that variable to the worker. Unavailable lists leave last verified membership intact and never imply historical membership or price coverage. [NSE Indices constituent downloads](https://www.niftyindices.com/indices/equity/broad-based-indices/nifty-500)
+
+Streaming covers the verified available index members, selected sector indices, and supported watchlist instruments. The daily close job limits historical calls to 40 benchmark, core, and watchlist instruments per completed session. It runs after a 15-minute close buffer and retries incomplete observations. It generates in-app rule alerts and trade scenarios using the same indicator and cost engines as the rest of the application. Scenarios assume virtual capital, risk limits, and explicit estimated costs. The simulator continues using its separate synthetic order book and virtual ledger.
+
+The worker attempts private five-session logistic-regression shadow forecasts only after chronological holdout, drift, data quality, and next-session cutoff checks. It scores actual bullish, bearish, or sideways outcomes only after the forecast horizon is present in completed exchange candles. The dashboard reports resolved counts, accuracy, Brier score, and log loss when available. It withholds current probabilities pending independent forward evidence and review. Real-money execution stays disabled.

@@ -30,6 +30,7 @@ export type DataSource = { kind: string; source: string; as_of: string; dataset_
 export type Headline = { title: string; url: string; source?: string; as_of?: string };
 export type Stock = {
   symbol: string; name: string; sector: string; close: number; change: number; data: DataSource;
+  partial_candle?: { as_of: string; classification: string };
   returns?: Record<string, number>; chart_period?: string;
   news?: Headline[] | null; fundamentals?: { source: string; ratios: { name: string; company: string; sector: string }[] } | null; candles: Candle[]; technical: Record<string, number | string | boolean | null>;
 };

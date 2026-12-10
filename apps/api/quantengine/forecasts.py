@@ -96,41 +96,62 @@ def record(data: Trial, request: Request):
     report = prediction.evaluate(
         rows[-2000:], data.horizon, info["dataset_version"], data.mode, data.algorithm, benchmark, sector
     )
-    if not (distribution := report.get("_shadow_candidate")):
+    if not report.get("_shadow_candidate"):
         raise HTTPException(
             409, "Historical holdout or drift screening did not qualify this model for forward recording"
         )
+    with transaction(request.app.state.engine, write=True) as db:
+        account = current(db, request, write=True)
+        return view(store_trial(db, account.id, data, rows, info, report, cutoff))
+
+
+def store_trial(db, owner, data, rows, info, report, cutoff):
+    recorded_at = timestamp()
+    if recorded_at >= cutoff.timestamp():
+        raise HTTPException(409, "The next-session cutoff passed before the forecast could be recorded")
     symbol = market_data.canonical(data.symbol)
     key = hashlib.sha256(
         f"{symbol}/{data.mode}/{data.horizon}/{data.algorithm}/{rows[-1].date}".encode()
     ).hexdigest()[:24]
-    with transaction(request.app.state.engine, write=True) as db:
-        account = current(db, request, write=True)
-        if datetime.now(market_data.EXCHANGE_TIMEZONE) >= cutoff:
-            raise HTTPException(409, "The next-session cutoff passed before the forecast could be recorded")
-        row = db.get(ShadowForecast, (account.id, key))
-        if row is None:
-            row = ShadowForecast(
-                account_id=account.id,
-                forecast_id=key,
-                symbol=symbol,
-                source=data.mode,
-                outcome=None,
-                created=timestamp(),
-                payload={
-                    "as_of": rows[-1].date,
-                    "algorithm": data.algorithm,
-                    "horizon": data.horizon,
-                    "distribution": distribution,
-                    "base_close": rows[-1].close,
-                    "threshold": report["threshold_return"],
-                    "model_version": report["version"],
-                    "dataset_version": info["dataset_version"],
-                    "evaluation_id": report["validation"]["evaluation_id"],
-                },
-            )
-            db.add(row)
-        return view(row)
+    row = db.get(ShadowForecast, (owner, key))
+    if row is None:
+        row = ShadowForecast(
+            account_id=owner,
+            forecast_id=key,
+            symbol=symbol,
+            source=data.mode,
+            outcome=None,
+            created=recorded_at,
+            payload={
+                "as_of": rows[-1].date,
+                "algorithm": data.algorithm,
+                "horizon": data.horizon,
+                "distribution": report["_shadow_candidate"],
+                "base_close": rows[-1].close,
+                "threshold": report["threshold_return"],
+                "model_version": report["version"],
+                "dataset_version": info["dataset_version"],
+                "evaluation_id": report["validation"]["evaluation_id"],
+            },
+        )
+        db.add(row)
+    return row
+
+
+def resolve_trials(db, owner, mode, symbol, rows):
+    count = 0
+    trials = db.scalars(
+        select(ShadowForecast).where(
+            ShadowForecast.account_id == owner,
+            ShadowForecast.symbol == symbol,
+            ShadowForecast.source == mode,
+        )
+    )
+    for trial in trials:
+        if trial.outcome is None and (result := outcome(rows, trial.payload)):
+            trial.outcome = result
+            count += 1
+    return count
 
 
 @router.get("/{symbol}")
@@ -150,21 +171,8 @@ def history(symbol: str, request: Request):
 def resolve(symbol: str, request: Request, mode: Literal["historical", "upstox"] = "historical"):
     rate_limit(request, "forward-resolve", 20, seconds=60)
     feed = Feed(request, mode)
-    owner = account_for(request, required=True)
     rows, _ = feed.fetch(symbol, refresh=mode == "upstox")
-    count = 0
     with transaction(request.app.state.engine, write=True) as db:
         account = current(db, request, write=True)
-        trials = db.scalars(
-            select(ShadowForecast).where(
-                ShadowForecast.account_id == owner.id,
-                ShadowForecast.account_id == account.id,
-                ShadowForecast.symbol == market_data.canonical(symbol),
-                ShadowForecast.source == mode,
-            )
-        ).all()
-        for trial in trials:
-            if trial.outcome is None and (result := outcome(rows, trial.payload)):
-                trial.outcome = result
-                count += 1
+        count = resolve_trials(db, account.id, mode, market_data.canonical(symbol), rows)
     return {"resolved": count}

@@ -2,6 +2,7 @@
 
 import math
 from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request
@@ -15,6 +16,7 @@ from engines.execution import ExchangeCommand, match
 from engines.financial_math import TradePlan, calculate
 from engines.indicators import technical
 from engines.prediction import evaluate
+from quantengine import live_state
 from quantengine.auth import rate_limit, timestamp
 from quantengine.db import ModelEvaluation, WorkspaceEvaluation, transaction
 from quantengine.market_workspace import Feed, Mode, account_for, authorized_upstox
@@ -123,7 +125,26 @@ def stock(
     period: Literal["daily", "weekly", "monthly", "15m", "1h"] = "daily",
 ):
     feed = Feed(request, mode)
-    return market_stock(symbol, feed, limit, period)
+    report = market_stock(symbol, feed, limit, period)
+    if mode == "upstox" and period == "daily":
+        stream, market, quote = worker_quote(feed, symbol)
+        if quote and quote.get("bar"):
+            now = datetime.now(UTC)
+            live = live_state.quote_view(quote, market, stream, report["symbol"], now)
+            candle = market_data.Candle(**quote["bar"])
+            rows, _ = feed.fetch(symbol)
+            if live["classification"] in ("Live Data", "Delayed Data") and candle.date > rows[-1].date:
+                provisional = (*rows, candle)
+                report["candles"] = market_data.chart(provisional[-limit:])
+                report["technical"].update(technical(provisional, extended=True))
+                report["partial_candle"] = {"as_of": live["as_of"], "classification": live["classification"]}
+    return report
+
+
+def worker_quote(feed, symbol):
+    state = live_state.load(feed.db_engine, feed.account.id, "stream", "calendar")
+    stream = state.get("stream", {})
+    return stream, state.get("calendar", {}), stream.get("quotes", {}).get(market_data.canonical(symbol))
 
 
 @router.get("/stocks/{symbol}/quote")
@@ -132,6 +153,9 @@ def provider_quote(symbol: str, request: Request):
 
     feed = Feed(request, "upstox")
     rate_limit(request, "provider-quote", 90, seconds=60)
+    stream, market, quote = worker_quote(feed, symbol)
+    if quote:
+        return live_state.quote_view(quote, market, stream, market_data.canonical(symbol), datetime.now(UTC))
     try:
         return provider_call(quote_snapshot, symbol, feed)
     except KeyError as exc:

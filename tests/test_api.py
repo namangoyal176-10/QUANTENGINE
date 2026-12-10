@@ -290,6 +290,9 @@ def test_catalogue_search_through_synced_company_and_coverage(app, monkeypatch):
         }
     }
     monkeypatch.setattr(catalogue, "download_master", lambda: items)
+    monkeypatch.setattr(
+        catalogue, "download_constituents", lambda: {"NIFTY100": {items["AXISBANK"]["instrument_key"]: "Banking"}}
+    )
     with TestClient(app, headers=HEADERS) as client:
         assert client.post("/market-data/catalogue/refresh").status_code == 401
         register(client, "catalogue-owner")
@@ -298,6 +301,8 @@ def test_catalogue_search_through_synced_company_and_coverage(app, monkeypatch):
         assert search["total"] == 1
         assert search["items"][0]["symbol"] == "AXISBANK"
         assert not search["items"][0]["coverage"]["demo"]
+        assert client.get("/market-data/catalogue?index=NIFTY100").json()["total"] == 1
+        assert client.get("/market-data/catalogue?index=NIFTY50").json()["total"] == 0
         assert client.get("/market-data/catalogue?offset=1").json()["items"] == []
 
 
@@ -358,3 +363,57 @@ def test_guest_mode_selection_reuses_demo_workspace(app):
         assert guest.get("/watchlist").json() == ["TCS"]
         assert other.post("/auth/demo", json={"mode": "beginner"}).json()["profile"]["mode"] == "beginner"
         assert other.get("/watchlist").json() == []
+
+
+def test_live_dashboard_isolates_private_quotes_from_other_accounts_and_demo(app, monkeypatch):
+    from datetime import UTC, datetime, timedelta
+
+    from quantengine import live_state
+
+    now = datetime.now(UTC)
+    with TestClient(app, headers=HEADERS) as owner, TestClient(app, headers=HEADERS) as guest:
+        register(owner, "private-live-owner")
+        account_id = owner.get("/auth/me").json()["workspace_id"]
+        monkeypatch.setenv("QUANTENGINE_UPSTOX_OWNER_ID", account_id)
+        monkeypatch.setenv("QUANTENGINE_UPSTOX_ACCESS_TOKEN", "private-fixture")
+        monkeypatch.setenv("QUANTENGINE_UPSTOX_QUOTE_ENTITLEMENT", "live")
+        from engines.market_data import EXCHANGE_TIMEZONE
+
+        live_state.save(
+            app.state.engine,
+            account_id,
+            "calendar",
+            {
+                "date": str(now.astimezone(EXCHANGE_TIMEZONE).date()),
+                "exchanges": {
+                    "NSE": {
+                        "slots": [
+                            {
+                                "opens": (now - timedelta(seconds=10)).isoformat(),
+                                "closes": (now + timedelta(minutes=5)).isoformat(),
+                            }
+                        ]
+                    }
+                },
+            },
+        )
+        live_state.save(
+            app.state.engine,
+            account_id,
+            "stream",
+            {
+                "connected": True,
+                "quotes": {
+                    "NIFTY50": {"price": 12345, "as_of": now.isoformat(), "change": 0.01, "stream_update": True}
+                },
+            },
+        )
+        result = owner.get("/live-market?mode=upstox").json()
+        assert result["data_status"] == "Live Data"
+        assert result["benchmarks"][0]["quote"]["price"] == 12345
+        assert guest.get("/live-market").status_code == 401
+        guest.post("/auth/demo").raise_for_status()
+        disconnected = guest.get("/live-market?mode=upstox").json()
+        assert disconnected["data_status"] == "Disconnected"
+        assert disconnected["benchmarks"][0]["quote"] is None
+        assert guest.get("/live-market").json()["data_status"] == "Demo Data"

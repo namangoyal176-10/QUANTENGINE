@@ -77,24 +77,36 @@ def _data(path, token, params=None, *, version=3):
     raise LookupError("Upstox market data is unavailable after checking the provider response.")
 
 
+def daily_rows(payload, start, end):
+    rows = []
+    for stamp, opened, high, low, closed, volume, *_ in payload["candles"]:
+        dt = datetime.fromisoformat(stamp)
+        if dt.tzinfo is None:
+            raise ValueError("missing candle timezone")
+        day = dt.astimezone(EXCHANGE_TZ).date()
+        if not start <= day <= end:
+            raise ValueError("out-of-range candle")
+        row = Candle(str(day), float(opened), float(high), float(low), float(closed), int(volume))
+        row.validate()
+        rows.append(row)
+    return rows
+
+
 @lru_cache(maxsize=72)
-def _daily(instrument_key, token, day, _cache_window):
-    end = day - timedelta(days=1)
+def _daily(instrument_key, token, end, _cache_window):
     start = end - timedelta(days=1100)
     key = quote(instrument_key, safe="")
     try:
         payload = _data(f"historical-candle/{key}/days/1/{end}/{start}", token)
-        rows = []
-        for stamp, opened, high, low, closed, volume, *_ in payload["candles"]:
-            dt = datetime.fromisoformat(stamp)
-            if dt.tzinfo is None:
-                raise ValueError("missing candle timezone")
-            date = dt.astimezone(EXCHANGE_TZ).date()
-            if not start <= date <= end:
-                raise ValueError("out-of-range candle")
-            row = Candle(str(date), float(opened), float(high), float(low), float(closed), int(volume))
-            row.validate()
-            rows.append(row)
+        rows = daily_rows(payload, start, end)
+        # Upstox publishes the current session through its separate intraday endpoint.
+        # A caller must explicitly establish that today's session is complete before selecting this date.
+        if end == datetime.now(EXCHANGE_TZ).date() and not any(row.date == str(end) for row in rows):
+            try:
+                finished = _data(f"historical-candle/intraday/{key}/days/1", token)
+                rows.extend(daily_rows(finished, end, end))
+            except (KeyError, LookupError, ValueError, TypeError, OverflowError):
+                pass
         rows.sort(key=lambda row: row.date)
         if len(rows) < 2 or len({row.date for row in rows}) != len(rows):
             raise ValueError("insufficient or duplicate candles")
@@ -103,13 +115,13 @@ def _daily(instrument_key, token, day, _cache_window):
     return tuple(rows), "Upstox NSE daily candles", hashlib.sha256(repr(rows).encode()).hexdigest()[:16]
 
 
-def history(symbol, *, instrument_key=None, refresh=False):
+def history(symbol, *, instrument_key=None, refresh=False, completed_through=None):
     if refresh:
         _daily.cache_clear()
     return _daily(
         instrument_key or KEYS[symbol],
         os.environ["QUANTENGINE_UPSTOX_ACCESS_TOKEN"],
-        datetime.now(EXCHANGE_TZ).date(),
+        completed_through or datetime.now(EXCHANGE_TZ).date() - timedelta(days=1),
         int(time.time()) // 900,
     )
 
@@ -130,8 +142,6 @@ def _quote(symbol, key, token, _cache_window):
     label = (
         "stale snapshot"
         if age > 900
-        else "live snapshot"
-        if entitlement == "live" and age <= 60
         else ("delayed snapshot" if entitlement == "delayed" or age > 60 else "provider snapshot")
     )
     return {
@@ -294,3 +304,31 @@ def _holidays(token, _cache_window):
 
 def market_holidays():
     return _holidays(os.environ["QUANTENGINE_UPSTOX_ACCESS_TOKEN"], int(time.time()) // 86400)
+
+
+@lru_cache(maxsize=32)
+def _timings(day, token, _window):
+    data = _data(f"market/timings/{day}", token, version=2)
+    if not isinstance(data, list) or any(not isinstance(row, dict) for row in data):
+        raise LookupError("The provider returned an invalid exchange schedule")
+    return data
+
+
+def market_timings(day):
+    return _timings(day, os.environ["QUANTENGINE_UPSTOX_ACCESS_TOKEN"], int(time.time()) // 900)
+
+
+def stream_url():
+    data = _data("feed/market-data-feed/authorize", os.environ["QUANTENGINE_UPSTOX_ACCESS_TOKEN"])
+    url = data.get("authorized_redirect_uri", "") if isinstance(data, dict) else ""
+    parts = urlsplit(url)
+    host = parts.hostname or ""
+    if (
+        parts.scheme != "wss"
+        or not (host == "upstox.com" or host.endswith(".upstox.com"))
+        or parts.username
+        or parts.password
+        or parts.port not in (None, 443)
+    ):
+        raise LookupError("Upstox returned an invalid WebSocket endpoint")
+    return url

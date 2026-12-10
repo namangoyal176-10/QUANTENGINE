@@ -113,3 +113,56 @@ def download_master():
         return parse_master(bytes(content))
     except (httpx.HTTPError, OSError, TypeError, ValueError, EOFError) as exc:
         raise LookupError("The public Upstox NSE instrument master could not be read") from exc
+
+
+INDEX_LISTS = {f"NIFTY{size}": size for size in (50, 100, 500)}
+
+
+def parse_constituents(content, minimum):
+    import csv
+
+    reader = csv.DictReader(io.StringIO(content.lstrip("\ufeff")))
+    if not {"ISIN Code", "Symbol", "Industry"}.issubset(reader.fieldnames or []):
+        raise ValueError("Index constituent file is missing required columns")
+    rows = {}
+    for row in reader:
+        isin = (row["ISIN Code"] or "").strip()
+        if re.fullmatch(r"IN[A-Z0-9]{10}", isin):
+            rows[f"NSE_EQ|{isin}"] = (row["Industry"] or "").strip()[:50]
+    if not minimum * 0.95 <= len(rows) <= minimum * 1.05:
+        raise ValueError("Index constituent file is incomplete")
+    return rows
+
+
+def download_constituents():
+    # A deployment may use authorized copies when the publisher's endpoint is unreachable.
+    import os
+    from concurrent.futures import ThreadPoolExecutor
+    from pathlib import Path
+
+    def fetch(item):
+        index, size = item
+        try:
+            name = f"ind_nifty{size}list.csv"
+            directory = os.getenv("QUANTENGINE_INDEX_CONSTITUENTS_DIR")
+            if directory:
+                with (Path(directory) / name).open(encoding="utf-8-sig") as file:
+                    content = file.read(250_001)
+            else:
+                url = f"https://archives.nseindia.com/content/indices/{name}"
+                with httpx.stream("GET", url, timeout=8.0) as response:
+                    response.raise_for_status()
+                    chunks = bytearray()
+                    for chunk in response.iter_bytes():
+                        chunks.extend(chunk)
+                        if len(chunks) > 250_000:
+                            raise ValueError("Unexpected index constituent file size")
+                    content = chunks.decode("utf-8-sig")
+            if len(content) > 250_000:
+                raise ValueError("Unexpected index constituent file size")
+            return index, parse_constituents(content, size)
+        except (OSError, httpx.HTTPError, ValueError):
+            return index, None
+
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        return {index: rows for index, rows in pool.map(fetch, INDEX_LISTS.items()) if rows is not None}
