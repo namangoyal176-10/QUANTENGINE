@@ -87,7 +87,7 @@ test("persistent account settings, quiz progress and isolated paper wallet", asy
   await other.getByRole("link", { name: "Paper trading", exact: true }).click();
   await expect(other.getByText("Your virtual portfolio is empty.")).toBeVisible();
   await other.close();
-  await page.getByLabel("Side").selectOption("sell");
+  await page.getByRole("main").getByRole("combobox", { name: "Side", exact: true }).selectOption("sell");
   await page.getByRole("button", { name: "Submit paper order" }).click();
   await expect(page.getByText("Your virtual portfolio is empty.")).toBeVisible();
   await expect(page.getByText("Cash ledger reconciled")).toBeVisible();
