@@ -55,6 +55,22 @@ class Fill(Base):
     realized: Mapped[int] = mapped_column(BigInteger)
 
 
+class PaperCursor(Base):
+    __tablename__ = "paper_cursors"
+    account_id: Mapped[str] = mapped_column(ForeignKey("accounts.id", ondelete="CASCADE"), primary_key=True)
+    index: Mapped[int] = mapped_column(Integer)
+
+
+class PaperIntent(Base):
+    __tablename__ = "paper_intents"
+    account_id: Mapped[str] = mapped_column(ForeignKey("accounts.id", ondelete="CASCADE"), primary_key=True)
+    key: Mapped[str] = mapped_column(String(36), primary_key=True)
+    created: Mapped[int] = mapped_column(BigInteger)
+    status: Mapped[str] = mapped_column(String(12))
+    order: Mapped[dict] = mapped_column(JSON)
+    reservation: Mapped[int] = mapped_column(BigInteger)
+
+
 class Replay(Base):
     __tablename__ = "replays"
     account_id: Mapped[str] = mapped_column(ForeignKey("accounts.id", ondelete="CASCADE"), primary_key=True)
@@ -96,3 +112,19 @@ def transaction(engine, *, write=False):
 def find_account(db, account_id, *, write=False):
     query = select(Account).where(Account.id == account_id)
     return db.scalar(query.with_for_update() if write else query)
+
+
+class PasswordReset(Base):
+    __tablename__ = "password_resets"
+    token: Mapped[str] = mapped_column(String(64), primary_key=True)
+    account_id: Mapped[str] = mapped_column(ForeignKey("accounts.id", ondelete="CASCADE"), index=True)
+    expires: Mapped[int] = mapped_column(BigInteger)
+
+
+class ModelEvaluation(Base):
+    __tablename__ = "model_evaluations"
+    symbol: Mapped[str] = mapped_column(String(20), primary_key=True)
+    evaluation_id: Mapped[str] = mapped_column(String(16), primary_key=True)
+    source: Mapped[str] = mapped_column(String(20))
+    result: Mapped[dict] = mapped_column(JSON)
+    created: Mapped[int] = mapped_column(BigInteger)

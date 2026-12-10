@@ -114,3 +114,25 @@ def test_entry_size_uses_previous_completed_volume(monkeypatch):
     assert len(report["trades"]) == 1
     assert report["trades"][0]["shares"] == 1
     assert report["trades"][0]["entry_date"] == rows[33].date
+
+
+def test_paper_bracket_open_gap_and_ambiguous_bar():
+    from quantengine.paper import trigger
+
+    order = {"side": "sell", "stop": "95", "limit": "110"}
+    assert trigger(order, Candle("2025-01-01", 90, 115, 89, 105, 3000)) == 9000
+    assert trigger(order, Candle("2025-01-02", 112, 115, 94, 101, 3000)) == 11200
+    assert trigger(order, Candle("2025-01-03", 102, 115, 94, 101, 3000)) == 9500
+
+
+def test_aggregate_derives_week_and_month_ohlcv_without_changing_daily():
+    from engines.market_data import aggregate
+
+    rows = (
+        Candle("2025-01-02", 100, 105, 99, 103, 5),
+        Candle("2025-01-03", 103, 109, 102, 108, 7),
+        Candle("2025-01-06", 108, 111, 107, 110, 10),
+    )
+    assert aggregate(rows, "daily") == rows
+    assert aggregate(rows, "weekly")[0] == Candle("2024-12-30", 100, 109, 99, 108, 12)
+    assert aggregate(rows, "monthly") == (Candle("2025-01-01", 100, 111, 99, 110, 22),)

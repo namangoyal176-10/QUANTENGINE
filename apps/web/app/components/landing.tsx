@@ -9,7 +9,7 @@ import { api, ApiError, inr, pct, type Session, type Stock } from "./api";
 import { MarketChart } from "./chart";
 import { Brand } from "./brand";
 
-export function DemoButton({ label = "Explore demo" }: { label?: string }) {
+export function DemoButton({ label = "Explore demo", destination = "/terminal" }: { label?: string; destination?: string }) {
   const router = useRouter();
   const client = useQueryClient();
   const [status, setStatus] = useState("");
@@ -20,9 +20,9 @@ export function DemoButton({ label = "Explore demo" }: { label?: string }) {
       const session = await api<Session>("/auth/demo", "POST");
       client.clear();
       client.setQueryData(["session"], session);
-      router.push("/terminal");
+      router.push(destination);
     } catch (error) {
-      if (error instanceof ApiError && error.status === 409) router.push("/terminal");
+      if (error instanceof ApiError && error.status === 409) router.push(destination);
       else setStatus(error instanceof Error ? error.message : "Demo could not open");
     } finally { setBusy(false); }
   }
@@ -31,12 +31,12 @@ export function DemoButton({ label = "Explore demo" }: { label?: string }) {
 }
 
 const capabilities = [
-  { icon: CandlestickChart, title: "Market intelligence", body: "Explore candle history, market regimes and technical indicators with the source in view." },
-  { icon: Target, title: "Pre-trade intelligence", body: "Test your entry, stop, costs and position size before you commit to a hypothetical decision." },
-  { icon: FlaskConical, title: "Strategy verification", body: "Compare rules against a chronological holdout and see where evidence falls short." },
-  { icon: BookOpen, title: "Trading Academy", body: "Build market fluency through short lessons, exercises and scored quizzes." },
-  { icon: Wallet, title: "Paper trading", body: "Practice with ₹1,00,000 in virtual cash and reconcile every simulated fill." },
-  { icon: Layers3, title: "Model evaluation", body: "Inspect calibration, Brier scores and baseline comparisons by forecast horizon." },
+  { icon: CandlestickChart, title: "Market intelligence", section: "markets", body: "Explore candle history, market regimes and technical indicators with the source in view." },
+  { icon: Target, title: "Pre-trade intelligence", section: "pretrade", body: "Test your entry, stop, costs and position size before you commit to a hypothetical decision." },
+  { icon: FlaskConical, title: "Strategy verification", section: "strategies", body: "Compare rules against a chronological holdout and see where evidence falls short." },
+  { icon: BookOpen, title: "Trading Academy", section: "academy", body: "Build market fluency through short lessons, exercises and scored quizzes." },
+  { icon: Wallet, title: "Paper trading", section: "paper", body: "Practice with ₹1,00,000 in virtual cash and reconcile every simulated fill." },
+  { icon: Layers3, title: "Model evaluation", section: "prediction", body: "Inspect calibration, Brier scores and baseline comparisons by forecast horizon." },
 ];
 
 export function Landing() {
@@ -67,7 +67,7 @@ export function Landing() {
       </div>
     </section>
     <section className="feature-section" id="features"><div className="section-title"><p className="eyebrow">THE PLATFORM</p><h2>A workspace for the whole research process</h2></div>
-      <div className="feature-grid">{capabilities.map(({ icon: Icon, title, body }) => <article className="panel feature" key={title}><Icon size={21} /><h3>{title}</h3><p>{body}</p></article>)}</div>
+      <div className="feature-grid">{capabilities.map(({ icon: Icon, title, body, section }) => <Link className="panel feature feature-link" key={title} href={`/terminal/${section}`}><Icon size={21} /><h3>{title}</h3><p>{body}</p></Link>)}</div>
     </section>
     <section className="feature-section mode-section"><div className="panel feature"><h3>Beginner mode</h3><p>Start with guided lessons, plain-language explanations and virtual practice.</p></div>
       <div className="panel feature"><h3>Professional mode</h3><p>Inspect indicators, execution assumptions, out-of-sample metrics and calculation inputs.</p></div></section>

@@ -8,10 +8,18 @@ if [[ -f .env ]]; then
 fi
 export PYTHONPATH=.:apps/api
 api_port="${QUANTENGINE_API_PORT:-8001}"
+web_port="${QUANTENGINE_WEB_PORT:-3000}"
+export QUANTENGINE_ORIGINS="${QUANTENGINE_ORIGINS:-http://localhost:$web_port,http://127.0.0.1:$web_port}"
 export QUANTENGINE_API_URL="${QUANTENGINE_API_URL:-http://127.0.0.1:$api_port}"
 .venv/bin/alembic upgrade head
 npm --prefix apps/web run build
 .venv/bin/uvicorn quantengine.main:app --host 127.0.0.1 --port "$api_port" &
 api_pid=$!
 trap 'kill "$api_pid" 2>/dev/null || true' EXIT
-npm --prefix apps/web run start -- --hostname 127.0.0.1 --port "${QUANTENGINE_WEB_PORT:-3000}"
+for attempt in {1..50}; do
+  kill -0 "$api_pid" 2>/dev/null || { echo "QuantEngine API failed to start on port $api_port." >&2; exit 1; }
+  if curl -fsS --max-time 1 "http://127.0.0.1:$api_port/health" >/dev/null 2>&1; then break; fi
+  sleep 0.2
+done
+curl -fsS --max-time 2 "http://127.0.0.1:$api_port/health" >/dev/null
+npm --prefix apps/web run start -- --hostname 127.0.0.1 --port "$web_port"

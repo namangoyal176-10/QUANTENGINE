@@ -1,164 +1,19 @@
 """User-scoped persistence for paper trading, replay and the academy."""
 
-from decimal import ROUND_HALF_UP, Decimal
 from typing import Literal
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 
 from engines import education
-from engines.market_data import INSTRUMENTS, chart, demo_candles
-from quantengine.auth import current, rate_limit, timestamp
-from quantengine.db import Fill, Position, Replay, transaction
+from engines.market_data import chart, demo_candles
+from quantengine.auth import current, rate_limit
+from quantengine.db import Position, Replay, transaction
+from quantengine.paper import cents, fee_for, inr, paper_candle, paper_index, validate_symbol
 
 router = APIRouter(tags=["workspace"])
-
-
-def cents(price):
-    return int((Decimal(str(price)) * 100).quantize(Decimal(1), rounding=ROUND_HALF_UP))
-
-
-def inr(amount):
-    return f"{Decimal(amount) / 100:.2f}"
-
-
-def fee_for(gross):
-    return (gross * 10 + 5000) // 10000
-
-
-def validate_symbol(symbol, *, tradable=False):
-    if symbol not in INSTRUMENTS or (tradable and symbol == "NIFTY50"):
-        raise HTTPException(422, "Choose a supported cash equity" if tradable else "Choose a supported instrument")
-
-
-class Order(BaseModel):
-    key: UUID
-    symbol: str = Field(max_length=20)
-    side: Literal["buy", "sell"]
-    shares: int = Field(gt=0, le=10000)
-
-
-@router.get("/paper")
-def paper(request: Request, offset: int = Query(default=0, ge=0)):
-    with transaction(request.app.state.engine) as db:
-        account = current(db, request)
-        fills = db.scalars(
-            select(Fill)
-            .where(Fill.account_id == account.id)
-            .order_by(Fill.created.desc(), Fill.key)
-            .offset(offset)
-            .limit(50)
-        ).all()
-        positions = db.scalars(select(Position).where(Position.account_id == account.id)).all()
-        delta, realized = db.execute(
-            select(func.coalesce(func.sum(Fill.cash_delta), 0), func.coalesce(func.sum(Fill.realized), 0)).where(
-                Fill.account_id == account.id
-            )
-        ).one()
-        holdings = []
-        total_holdings = 0
-        unrealized = 0
-        for position in positions:
-            mark = cents(demo_candles(position.symbol)[-1].close)
-            value = mark * position.shares
-            total_holdings += value
-            unrealized += value - position.basis
-            holdings.append(
-                {
-                    "symbol": position.symbol,
-                    "shares": position.shares,
-                    "basis": inr(position.basis),
-                    "price": inr(mark),
-                    "value": inr(value),
-                    "unrealized": inr(value - position.basis),
-                }
-            )
-        return {
-            "cash": inr(account.cash),
-            "starting_cash": inr(account.starting_cash),
-            "holdings": holdings,
-            "equity": inr(account.cash + total_holdings),
-            "net_cash_change": inr(delta),
-            "realized": inr(realized),
-            "unrealized": inr(unrealized),
-            "reconciled": account.cash == account.starting_cash + delta,
-            "fills": [row.result for row in fills],
-            "price_source": "Synthetic daily close",
-            "fee_bps": 10,
-            "offset": offset,
-        }
-
-
-@router.post("/paper/orders")
-def order(data: Order, request: Request):
-    rate_limit(request, "paper", 90, seconds=60)
-    validate_symbol(data.symbol, tradable=True)
-    key = str(data.key)
-    payload = data.model_dump(mode="json")
-    with transaction(request.app.state.engine, write=True) as db:
-        account = current(db, request, write=True)
-        prior = db.get(Fill, (account.id, key))
-        if prior is not None:
-            if prior.order != payload:
-                raise HTTPException(409, "This operation key was already used with different order terms")
-            return prior.result
-        if (
-            account.demo
-            and db.scalar(select(func.count()).select_from(Fill).where(Fill.account_id == account.id)) >= 100
-        ):
-            raise HTTPException(409, "This demo workspace has reached 100 paper fills")
-        price = cents(demo_candles(data.symbol)[-1].close)
-        gross = price * data.shares
-        fee = fee_for(gross)
-        position = db.get(Position, (account.id, data.symbol))
-        realized = 0
-        if data.side == "buy":
-            delta = -(gross + fee)
-            if account.cash + delta < 0:
-                raise HTTPException(409, "Virtual cash does not cover purchase and fee")
-            if position is None:
-                db.add(Position(account_id=account.id, symbol=data.symbol, shares=data.shares, basis=-delta))
-            else:
-                position.shares += data.shares
-                position.basis += -delta
-        else:
-            if position is None or position.shares < data.shares:
-                raise HTTPException(409, "Virtual holdings do not cover the requested exit")
-            delta = gross - fee
-            released_basis = position.basis * data.shares // position.shares
-            if position.shares == data.shares:
-                db.delete(position)
-            else:
-                position.shares -= data.shares
-                position.basis -= released_basis
-            realized = delta - released_basis
-        account.cash += delta
-        result = {
-            **payload,
-            "status": "filled",
-            "fee": inr(fee),
-            "cash": inr(account.cash),
-            "price": inr(price),
-            "cash_delta": inr(delta),
-            "realized": inr(realized),
-            "created": timestamp(),
-            "data_as_of": demo_candles(data.symbol)[-1].date,
-            "price_source": "Synthetic daily close",
-        }
-        db.add(
-            Fill(
-                account_id=account.id,
-                key=key,
-                created=timestamp(),
-                order=payload,
-                result=result,
-                cash_delta=delta,
-                realized=realized,
-            )
-        )
-        return result
 
 
 @router.get("/academy")
@@ -327,7 +182,8 @@ def portfolio_risk(request: Request):
         account = current(db, request)
         positions = db.scalars(select(Position).where(Position.account_id == account.id)).all()
         holdings = {
-            position.symbol: cents(demo_candles(position.symbol)[-1].close) * position.shares
+            position.symbol: cents(paper_candle(position.symbol, paper_index(db, account.id)).close)
+            * position.shares
             for position in positions
         }
         return portfolio(holdings, account.cash + sum(holdings.values()), account.cash)

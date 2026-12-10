@@ -13,9 +13,9 @@ from engines.indicators import technical
 
 
 @lru_cache(maxsize=48)
-def evaluate(rows, horizon, dataset_version, kind):
+def evaluate(rows, horizon, dataset_version, kind, algorithm="logistic"):
     threshold = 0.004 * np.sqrt(horizon)
-    model_version = "logistic-purged-v1"
+    model_version = f"{algorithm}-purged-v2"
     status = "INSUFFICIENT PREDICTIVE EVIDENCE"
     result = {
         "status": status,
@@ -24,6 +24,7 @@ def evaluate(rows, horizon, dataset_version, kind):
         "as_of": rows[-1].date,
         "dataset_version": dataset_version,
         "version": model_version,
+        "algorithm": algorithm,
         "threshold_return": float(threshold),
         "validation": None,
     }
@@ -52,14 +53,41 @@ def evaluate(rows, horizon, dataset_version, kind):
     holdout_start = splits[-1]
     classes = np.arange(3)
 
+    if algorithm == "xgboost":
+        try:
+            from xgboost import XGBClassifier
+        except (ImportError, OSError, ValueError):
+            return {**result, "reason": "XGBoost is unavailable. Check the installation and OpenMP runtime."}
+
+        def make_model():
+            return XGBClassifier(
+                n_estimators=90,
+                max_depth=3,
+                learning_rate=0.06,
+                random_state=1729,
+                n_jobs=1,
+                objective="multi:softprob",
+                eval_metric="mlogloss",
+            )
+
+        def scores(model, values):
+            return model.predict(values, output_margin=True)
+    else:
+
+        def make_model():
+            return make_pipeline(StandardScaler(), LogisticRegression(max_iter=300))
+
+        def scores(model, values):
+            return model.decision_function(values)
+
     def fit(train_end, calibration_end):
         train_stop = train_end - horizon
         calibration_stop = calibration_end - horizon
         if len(set(y[:train_stop])) < 3 or len(set(y[train_end:calibration_stop])) < 3:
             return None
-        model = make_pipeline(StandardScaler(), LogisticRegression(max_iter=300))
+        model = make_model()
         model.fit(x[:train_stop], y[:train_stop])
-        calibration_scores = model.decision_function(x[train_end:calibration_stop])
+        calibration_scores = scores(model, x[train_end:calibration_stop])
         calibrator = LogisticRegression(max_iter=300).fit(calibration_scores, y[train_end:calibration_stop])
         return model, calibrator
 
@@ -72,14 +100,14 @@ def evaluate(rows, horizon, dataset_version, kind):
         end = test_end - horizon
         if fitted is not None and end > calibration_end:
             model, calibrator = fitted
-            prediction = calibrator.predict_proba(model.decision_function(x[calibration_end:end]))
+            prediction = calibrator.predict_proba(scores(model, x[calibration_end:end]))
             walk_forward.append(float(log_loss(y[calibration_end:end], prediction, labels=classes)))
     fitted = fit(splits[1], holdout_start)
     if fitted is None:
         return {**result, "reason": "Training or calibration lacked an outcome class"}
     model, calibrator = fitted
     test = y[holdout_start:]
-    proba = calibrator.predict_proba(model.decision_function(x[holdout_start:n]))
+    proba = calibrator.predict_proba(scores(model, x[holdout_start:n]))
     prior = np.bincount(y[: splits[1] - horizon], minlength=3)
     prior = np.tile(prior / prior.sum(), (len(test), 1))
     one_hot = np.eye(3)[test]
@@ -103,6 +131,14 @@ def evaluate(rows, horizon, dataset_version, kind):
                 )
     validation = {
         "samples": len(test),
+        "class_support": np.bincount(test, minlength=3).tolist(),
+        "passes_holdout_screen": bool(
+            len(test) >= 100
+            and min(np.bincount(test, minlength=3)) >= 15
+            and holdout_loss < prior_loss
+            and np.square(proba - one_hot).sum() < np.square(prior - one_hot).sum()
+            and len(walk_forward) == 2
+        ),
         "log_loss": holdout_loss,
         "baseline_log_loss": prior_loss,
         "brier": float(np.square(proba - one_hot).sum(axis=1).mean()),

@@ -15,13 +15,13 @@ import { Exchange, Mentor, Optimizer, PortfolioRisk } from "./tools";
 
 const nav: { label: string; items: [string, string, LucideIcon][] }[] = [
   { label: "Workspace", items: [
-    ["overview", "Overview", LayoutDashboard], ["markets", "Market research", CandlestickChart], ["scanner", "Opportunity scanner", ScanLine], ["pretrade", "Pre-trade intelligence", Target], ["planner", "Trade planner", ListChecks],
+    ["overview", "Dashboard", LayoutDashboard], ["markets", "Market Analysis", CandlestickChart], ["scanner", "Opportunity scanner", ScanLine], ["pretrade", "Pre-trade intelligence", Target], ["planner", "Trade planner", ListChecks],
   ] },
   { label: "Research", items: [
-    ["strategies", "Strategy lab", FlaskConical], ["optimization", "Strategy optimizer", SlidersHorizontal], ["prediction", "Model evaluation", Activity], ["academy", "Trading academy", BookOpen], ["mentor", "Trading mentor", MessageSquareText],
+    ["strategies", "Trading Strategies", FlaskConical], ["optimization", "Strategy optimizer", SlidersHorizontal], ["backtesting", "Backtesting", Activity], ["prediction", "AI Predictions", Activity], ["academy", "Trading academy", BookOpen], ["mentor", "Trading mentor", MessageSquareText],
   ] },
   { label: "Simulation", items: [
-    ["paper", "Paper trading", Wallet], ["replay", "Market replay", PlayCircle], ["exchange", "Synthetic exchange", ArrowLeftRight], ["risk", "Portfolio risk", ShieldCheck], ["journal", "Trading journal", BookOpen], ["settings", "Settings", Settings],
+    ["paper", "Paper trading", Wallet], ["replay", "Market replay", PlayCircle], ["exchange", "Synthetic exchange", ArrowLeftRight], ["risk", "Portfolio", ShieldCheck], ["journal", "Trading journal", BookOpen], ["settings", "Settings", Settings],
   ] },
 ];
 const sections = nav.flatMap(group => group.items);
@@ -31,6 +31,8 @@ export function Terminal({ page }: { page: string }) {
   const client = useQueryClient();
   const router = useRouter();
   const session = useQuery({ queryKey: ["session"], queryFn: () => api<Session>("/auth/me") });
+  const integrations = useQuery({ queryKey: ["market-integrations"], enabled: Boolean(session.data && !session.data.demo),
+    queryFn: () => api<{ upstox: boolean }>("/market-integrations") });
   const [symbol, setSymbol] = useState("RELIANCE");
   const [mode, setMode] = useState("synthetic");
   const [palette, setPalette] = useState(false);
@@ -51,15 +53,22 @@ export function Terminal({ page }: { page: string }) {
     window.addEventListener("keydown", keyboard);
     return () => window.removeEventListener("keydown", keyboard);
   }, []);
-  function openMarket(next: string) {
+  function chooseSymbol(next: string) {
     setSymbol(next);
-    setPalette(false);
     window.sessionStorage.setItem("qe_selected_symbol", next);
-    router.push("/terminal/markets");
+  }
+  function openMarket(next: string) {
+    chooseSymbol(next);
+    setPalette(false);
+    if (page !== "pretrade" && page !== "planner") router.push("/terminal/markets");
   }
   useEffect(() => {
     const existing = window.sessionStorage.getItem("qe_selected_symbol");
-    if (existing) queueMicrotask(() => setSymbol(existing));
+    const rememberedMode = window.sessionStorage.getItem("qe_research_mode");
+    queueMicrotask(() => {
+      if (existing) setSymbol(existing);
+      if (rememberedMode && ["historical", "upstox", "synthetic"].includes(rememberedMode)) setMode(rememberedMode);
+    });
   }, [page]);
   async function logOut() {
     setLogoutError("");
@@ -70,11 +79,12 @@ export function Terminal({ page }: { page: string }) {
   if (session.isPending) return <main className="auth-wrap"><Brand /><div className="panel auth-card"><h1>Opening workspace</h1><div className="skeleton" style={{ height: 90 }} /></div></main>;
   if (!session.data) return <main className="auth-wrap"><Brand /><div className="panel auth-card"><h1>{session.error instanceof ApiError && session.error.status === 401 ? "Open a workspace" : "Workspace unavailable"}</h1>
     <p className="muted">{session.error instanceof ApiError && session.error.status === 401 ? "Explore the demo or sign in to access your saved research and simulations." : session.error?.message}</p>
-    <DemoButton /><Link className="text-link" href="/login">Sign in <ArrowRight size={15} /></Link></div></main>;
+    <DemoButton destination={page === "overview" ? "/terminal" : `/terminal/${page}`} /><Link className="text-link" href="/login">Sign in <ArrowRight size={15} /></Link></div></main>;
   const user = session.data;
   const selected = user.profile.mode ?? "beginner";
   const name = user.profile.name ?? user.email?.split("@")[0] ?? "Analyst";
-  const research = { symbol, mode };
+  const activeMode = mode === "upstox" && !integrations.data?.upstox ? "synthetic" : mode;
+  const research = { symbol, mode: activeMode };
   return <div className={`shell ${compact ? "compact" : ""}`}>
     {sidebar && <button className="mobile-overlay" aria-label="Close menu" onClick={() => setSidebar(false)} />}
     <aside inert={palette} className={`sidebar ${sidebar ? "shown" : ""}`}>
@@ -92,20 +102,20 @@ export function Terminal({ page }: { page: string }) {
       </header>
       {notice && <section className="panel notification"><div className="row"><h3>Notifications</h3><button className="icon-button" aria-label="Close notifications" onClick={() => setNotice(false)}><X size={17} /></button></div><p className="muted">Automated alerts are unavailable in this build. Paper fills appear in the trading journal.</p><Link href="/terminal/journal" className="text-link" onClick={() => setNotice(false)}>Open journal <ArrowRight size={14} /></Link></section>}
       <main className="terminal-main">
-        <div className="context-bar"><span><span className="status-dot" /> {user.demo ? "ISOLATED DEMO" : "RESEARCH WORKSPACE"}</span><label>Research data <span className="select-icon"><select aria-label="Research data" value={mode} onChange={event => setMode(event.target.value)}><option value="synthetic">Synthetic demonstration</option><option value="historical">Authorized historical CSV</option></select><ChevronDown size={13} /></span></label></div>
-        {page === "overview" && <Dashboard name={name} mode={mode} openMarket={openMarket} />}
-        {page === "scanner" && <Scanner mode={mode} openMarket={openMarket} />}
-        {page === "markets" && <Market {...research} setSymbol={setSymbol} beginner={selected === "beginner"} />}
-        {page === "pretrade" && <Planner {...research} setSymbol={setSymbol} pretrade />}
-        {page === "planner" && <Planner {...research} setSymbol={setSymbol} />}
-        {page === "strategies" && <StrategyLab {...research} setSymbol={setSymbol} />}
-        {page === "prediction" && <Prediction {...research} setSymbol={setSymbol} />}
+        <div className="context-bar"><span><span className="status-dot" /> {user.demo ? "ISOLATED DEMO" : "RESEARCH WORKSPACE"}</span><label>Research data <span className="select-icon"><select aria-label="Research data" value={activeMode} onChange={event => { setMode(event.target.value); window.sessionStorage.setItem("qe_research_mode", event.target.value); }}><option value="synthetic">Synthetic demonstration</option><option value="historical">Authorized historical CSV</option>{integrations.data?.upstox && <option value="upstox">Authorized Upstox daily and quote</option>}</select><ChevronDown size={13} /></span></label></div>
+        {page === "overview" && <Dashboard name={name} mode={activeMode} openMarket={openMarket} />}
+        {page === "scanner" && <Scanner mode={activeMode} openMarket={openMarket} />}
+        {page === "markets" && <Market {...research} setSymbol={chooseSymbol} beginner={selected === "beginner"} />}
+        {page === "pretrade" && <Planner {...research} setSymbol={chooseSymbol} pretrade />}
+        {page === "planner" && <Planner {...research} setSymbol={chooseSymbol} />}
+        {(page === "strategies" || page === "backtesting") && <StrategyLab {...research} setSymbol={chooseSymbol} />}
+        {page === "prediction" && <Prediction {...research} setSymbol={chooseSymbol} />}
         {page === "academy" && <Academy />}
-        {page === "paper" && <Paper symbol={symbol} setSymbol={setSymbol} />}
-        {page === "replay" && <Replay symbol={symbol} setSymbol={setSymbol} />}
+        {page === "paper" && <Paper symbol={symbol} setSymbol={chooseSymbol} />}
+        {page === "replay" && <Replay symbol={symbol} setSymbol={chooseSymbol} />}
         {page === "journal" && <Journal />}
         {page === "exchange" && <Exchange />}
-        {page === "optimization" && <Optimizer {...research} setSymbol={setSymbol} />}
+        {page === "optimization" && <Optimizer {...research} setSymbol={chooseSymbol} />}
         {page === "risk" && <PortfolioRisk />}
         {page === "mentor" && <Mentor />}
         {page === "settings" && <SettingsPage session={user} />}

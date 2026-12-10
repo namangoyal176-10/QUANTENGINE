@@ -3,8 +3,9 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { BookOpen, Check, Pause, Play, SkipForward, Wallet as WalletIcon } from "lucide-react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { api, inr, type Candle, type Fill, type Profile, type Session, type Wallet } from "./api";
+import { api, inr, type Candle, type Fill, type PaperOrder, type Profile, type Session, type Wallet } from "./api";
 import { MarketChart } from "./chart";
 import { Load, PageHeading, SymbolSelect } from "./market";
 
@@ -15,6 +16,10 @@ export function Academy() {
   const client = useQueryClient();
   const query = useQuery({ queryKey: ["academy"], queryFn: () => api<Curriculum>("/academy") });
   const [id, setId] = useState("markets");
+  const [exampleRange, setExampleRange] = useState(20);
+  const showExample = id === "charts" || id === "indicators";
+  const example = useQuery({ queryKey: ["lesson-example", exampleRange], enabled: showExample,
+    queryFn: () => api<{ candles: Candle[] }>(`/stocks/RELIANCE?limit=${exampleRange}`) });
   const [choice, setChoice] = useState<number>();
   const [message, setMessage] = useState("");
   const [error, setError] = useState<Error | null>(null);
@@ -34,7 +39,11 @@ export function Academy() {
   return <><PageHeading title="Trading academy" subtitle="Work through the foundations, then apply them in the simulator." /><Load pending={query.isPending} error={query.error} />
     {query.data && lesson && <div className="dashboard-grid reverse"><section className="panel inset lesson-nav"><h2>Curriculum</h2>
       {query.data.lessons.map((item, index) => <button className={item.id === id ? "selected" : ""} key={item.id} disabled={busy} onClick={() => { setId(item.id); setChoice(undefined); setMessage(""); setError(null); }}><span>{index + 1}. {item.title}</span>{query.data?.progress[item.id]?.passed && <Check aria-label="Passed" size={16} />}</button>)}</section>
-      <section className="panel inset lesson"><span className="eyebrow"><BookOpen size={16} /> LESSON</span><h2>{lesson.title}</h2><p>{lesson.body}</p><div className="exercise"><strong>Try it in the workspace</strong><p>{lesson.exercise}</p></div>
+      <section className="panel inset lesson"><span className="eyebrow"><BookOpen size={16} /> LESSON</span><h2>{lesson.title}</h2><p>{lesson.body}</p><div className="exercise"><strong>Try it in the workspace</strong><p>{lesson.exercise}</p>
+          <Link className="text-link" href={id === "charts" || id === "indicators" ? "/terminal/markets"
+            : id === "risk" ? "/terminal/planner" : id === "strategies" || id === "quant" ? "/terminal/backtesting" : "/terminal/paper"}>Open practice workspace</Link></div>
+        {showExample && <><div className="segments" aria-label="Example candle range">{[20, 60].map(item => <button key={item} className={item === exampleRange ? "selected" : ""} onClick={() => setExampleRange(item)}>{item}D</button>)}</div>
+          <Load pending={example.isPending} error={example.error} />{example.data && <MarketChart candles={example.data.candles} height={220} label="Synthetic lesson candlestick example" />}</>}
         <form className="stack" onSubmit={submit}><fieldset><legend>{lesson.question}</legend>
           {lesson.choices.map((option, index) => <label className="checkbox choice" key={option}><input type="radio" name="answer" checked={choice === index} onChange={() => setChoice(index)} /> {option}</label>)}</fieldset>
           <div><button type="submit" className="button primary" disabled={choice == null || busy}>Check answer</button></div>
@@ -45,7 +54,7 @@ export function Academy() {
 
 function WalletMetrics({ wallet }: { wallet?: Wallet }) {
   return <div className="metric-grid">
-    {[["Virtual cash", wallet?.cash], ["Portfolio value", wallet?.equity], ["Realized P&L", wallet?.realized], ["Unrealized P&L", wallet?.unrealized]]
+    {[["Available cash", wallet?.available_cash], ["Portfolio value", wallet?.equity], ["Realized P&L", wallet?.realized], ["Unrealized P&L", wallet?.unrealized]]
       .map(([label, value]) => <div className="panel metric" key={label}><div><span>{label}</span><WalletIcon size={16} /></div><strong>{inr(value)}</strong></div>)}
   </div>;
 }
@@ -61,18 +70,46 @@ export function Paper({ symbol, setSymbol }: { symbol: string; setSymbol: (value
   const client = useQueryClient();
   const [side, setSide] = useState("buy");
   const [shares, setShares] = useState("1");
+  const [kind, setKind] = useState("market");
+  const [limit, setLimit] = useState("");
+  const [stop, setStop] = useState("");
+  const [practice, setPractice] = useState<{ symbol: string; shares: number; entry: string; target: string; stop: string }>();
+  const [confirmed, setConfirmed] = useState(false);
+  useEffect(() => {
+    const saved = window.sessionStorage.getItem("qe_paper_practice");
+    if (!saved) return;
+    window.sessionStorage.removeItem("qe_paper_practice");
+    try {
+      const terms = JSON.parse(saved);
+      queueMicrotask(() => { setPractice(terms); setShares(String(terms.shares)); });
+    } catch { /* A malformed practice draft has no effect on the order ticket. */ }
+  }, []);
   const [error, setError] = useState<Error | null>(null);
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const orderRef = useRef<{ fingerprint: string; key: string } | null>(null);
-  const instrument = symbol === "NIFTY50" ? "RELIANCE" : symbol;
+  const instrument = practice?.symbol ?? (symbol === "NIFTY50" ? "RELIANCE" : symbol);
+  async function changeOrder(path: string, method: string) {
+    setBusy(true); setError(null); setMessage("");
+    try {
+      await api(path, method);
+      await client.invalidateQueries({ queryKey: ["paper"] });
+    } catch (error) { setError(error as Error); } finally { setBusy(false); }
+  }
   async function order(event: FormEvent) {
-    event.preventDefault(); setBusy(true); setError(null); setMessage("");
-    const fingerprint = `${instrument}/${side}/${shares}`;
+    event.preventDefault();
+    if (practice && !confirmed) return;
+    setBusy(true); setError(null); setMessage("");
+    const terms = { symbol: instrument, side, shares: Number(shares), kind,
+      ...(["limit", "target", "bracket"].includes(kind) ? { limit } : {}),
+      ...(["stop", "bracket"].includes(kind) ? { stop } : {}) };
+    const fingerprint = JSON.stringify(terms);
     if (orderRef.current?.fingerprint !== fingerprint) orderRef.current = { fingerprint, key: crypto.randomUUID() };
     try {
-      const fill = await api<Fill>("/paper/orders", "POST", { key: orderRef.current.key, symbol: instrument, side, shares: Number(shares) });
-      setMessage(`Filled ${fill.shares} ${fill.symbol} at ${inr(fill.price)} with a ${inr(fill.fee)} fee.`);
+      const fill = await api<(Fill | PaperOrder) & { status: string }>("/paper/orders", "POST", { key: orderRef.current.key, ...terms });
+      setMessage("price" in fill ? `Filled ${fill.shares} ${fill.symbol} at ${inr(fill.price)} with a ${inr(fill.fee)} fee.`
+        : `Order ${fill.status}. Advance the simulation to check open conditions.`);
+      setPractice(undefined); setConfirmed(false);
       orderRef.current = null;
       await client.invalidateQueries({ queryKey: ["paper"] });
     } catch (error) { setError(error as Error); } finally { setBusy(false); }
@@ -80,12 +117,32 @@ export function Paper({ symbol, setSymbol }: { symbol: string; setSymbol: (value
   return <><PageHeading title="Paper trading" subtitle="Practice long-only cash orders with virtual money and a reconciled ledger." />
     <Load pending={query.isPending} error={query.error} /><WalletMetrics wallet={query.data} />
     <div className="dashboard-grid form-grid"><form className="panel inset stack" onSubmit={order}><h2>Order ticket</h2><p className="muted small">Market-style fills use the synthetic daily close and a fixed 10 bps paper fee.</p>
-      <SymbolSelect symbol={instrument} setSymbol={setSymbol} tradable /><label>Side<select value={side} onChange={event => setSide(event.target.value)}><option value="buy">Buy</option><option value="sell">Sell existing shares</option></select></label>
-      <label>Quantity<input required type="number" min="1" max="10000" value={shares} onChange={event => setShares(event.target.value)} /></label><button className="button primary" disabled={busy} type="submit">{busy ? "Processing…" : "Submit paper order"}</button>
+      {practice && <div className="exercise"><strong>Practice plan for {practice.symbol}</strong>
+      <p>Hypothetical entry {inr(practice.entry)} · Target {inr(practice.target)} · Stop {inr(practice.stop)}. This ticket submits only the selected order; add protective orders after the entry fills.</p>
+      <label className="checkbox"><input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} /> Confirm this simulated order</label>
+      <button className="text-link" type="button" onClick={() => { setPractice(undefined); setConfirmed(false); }}>Discard practice draft</button>
+      </div>}
+      <SymbolSelect symbol={instrument} setSymbol={value => { setPractice(undefined); setConfirmed(false); setSymbol(value); }} tradable />
+      <label>Side<select value={side} onChange={event => { setSide(event.target.value); setKind("market"); setConfirmed(false); }}><option value="buy">Buy</option><option value="sell">Sell existing shares</option></select></label>
+      <label>Order type<select value={kind} onChange={event => { setKind(event.target.value); setConfirmed(false); }}>
+        <option value="market">Market</option><option value="limit">Limit</option>{side === "sell" && <><option value="stop">Stop-loss</option><option value="target">Target</option><option value="bracket">Stop and target bracket</option></>}
+      </select></label>
+      {["limit", "target", "bracket"].includes(kind) && <label>Limit or target (₹)<input required type="number" min=".01" step=".01" value={limit} onChange={event => { setLimit(event.target.value); setConfirmed(false); }} /></label>}
+      {["stop", "bracket"].includes(kind) && <label>Stop price (₹)<input required type="number" min=".01" step=".01" value={stop} onChange={event => { setStop(event.target.value); setConfirmed(false); }} /></label>}
+      <label>Quantity<input required type="number" min="1" max="10000" value={shares} onChange={event => { setShares(event.target.value); setConfirmed(false); }} /></label><button className="button primary" disabled={busy || Boolean(practice && !confirmed)} type="submit">{busy ? "Processing…" : "Submit paper order"}</button>
       {message && <p role="status" className="positive">{message}</p>}<Load error={error} /></form>
       <section className="panel"><div className="block-heading"><div><h2>Holdings</h2><p>{query.data?.reconciled ? "Cash ledger reconciled" : "Synthetic close valuation"}</p></div></div>
-      {query.data?.holdings.length ? <div className="table-scroll"><table><thead><tr><th>Symbol</th><th>Shares</th><th>Cost basis</th><th>Value</th><th>Unrealized P&L</th></tr></thead><tbody>{query.data.holdings.map(item => <tr key={item.symbol}><td>{item.symbol}</td><td>{item.shares}</td><td>{inr(item.basis)}</td><td>{inr(item.value)}</td><td>{inr(item.unrealized)}</td></tr>)}</tbody></table></div> : <p className="muted inset">Your virtual portfolio is empty.</p>}</section>
+      {query.data?.holdings.length ? <div className="table-scroll"><table><thead><tr><th>Symbol</th><th>Shares</th><th>Cost basis</th><th>Value</th><th>Unrealized P&L</th></tr></thead><tbody>{query.data.holdings.map(item => <tr key={item.symbol}><td>{item.symbol}</td><td>{item.shares}{item.available_shares < item.shares && <small> ({item.available_shares} free)</small>}</td><td>{inr(item.basis)}</td><td>{inr(item.value)}</td><td>{inr(item.unrealized)}</td></tr>)}</tbody></table></div> : <p className="muted inset">Your virtual portfolio is empty.</p>}</section>
     </div>
+    <section className="panel top-gap"><div className="block-heading"><div><h2>Conditional orders</h2>
+      <p>Synthetic session {query.data?.as_of ?? "—"} · {query.data?.sessions_remaining ?? "—"} remaining · Reserved cash {inr(query.data?.reserved_cash)}</p></div>
+      <button className="button secondary" disabled={busy || !query.data?.sessions_remaining}
+        onClick={() => void changeOrder(`/paper/advance?expected_cursor=${query.data?.cursor}`, "POST")}>Advance simulation</button></div>
+      {query.data?.orders.length ? <div className="table-scroll"><table><thead><tr><th>Instrument</th><th>Order</th><th>Shares</th><th>Limit / target</th><th>Stop</th><th>Status</th><th>Action</th></tr></thead><tbody>
+      {query.data.orders.map(item => <tr key={item.key}><td>{item.symbol}</td><td>{item.side} {item.kind}</td><td>{item.shares}</td><td>{inr(item.limit)}</td><td>{inr(item.stop)}</td><td>{item.status}</td>
+      <td>{item.status === "open" && <button disabled={busy} className="button secondary" onClick={() => void changeOrder(`/paper/orders/${item.key}`, "DELETE")}>Cancel order</button>}</td></tr>)}
+      </tbody></table></div> : <p className="muted inset">Limit and protective orders evaluate against the next synthetic candle after you advance the simulation.</p>}
+    </section>
     <section className="panel top-gap"><div className="block-heading"><div><h2>Recent fills</h2><p>Price, costs and recorded cash movement</p></div></div><FillTable fills={query.data?.fills ?? []} /></section>
   </>;
 }
@@ -181,7 +238,8 @@ export function SettingsPage({ session }: { session: Session }) {
     catch (error) { setError(error as Error); } finally { setBusy(false); }
   }
   return <><PageHeading title={p.objective ? "Workspace settings" : "Set up your workspace"} subtitle="Save your learning preferences and simulated risk assumptions." />
-    <form className="panel inset stack" onSubmit={save}><h2>Profile and preferences</h2><div className="form-fields auto">
+    <form className="panel inset stack" onSubmit={save}><h2>Profile and preferences</h2>
+    {session.workspace_id && <p className="muted small">Workspace ID <code>{session.workspace_id}</code></p>}<div className="form-fields auto">
       <label>Display name<input required maxLength={60} value={profile.name} onChange={event => setProfile({ ...profile, name: event.target.value })} /></label>
       <label>Learning objective<input required maxLength={120} value={profile.objective} onChange={event => setProfile({ ...profile, objective: event.target.value })} /></label>
       <label>Research interests<input maxLength={120} value={profile.interests} onChange={event => setProfile({ ...profile, interests: event.target.value })} /></label>

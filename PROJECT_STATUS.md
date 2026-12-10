@@ -1,39 +1,18 @@
 # QuantEngine AI project status
 
-## Running milestone
+## Current release
 
-The local release is a working research, education and simulation workspace. It implements core portions of roadmap phases 1–10. The specification remains in progress.
+- The landing page opens every advertised feature through a corresponding workspace route. Logged-out visitors can open a demo and remain on that feature. Registration and sign-in redirect to the dashboard.
+- PostgreSQL and SQLite migrations preserve the existing user, session, position and fill tables. The new migrations add conditional orders, the synthetic clock, password reset tokens and model evaluation history.
+- The dashboard shows Nifty 50 daily candles, market observations, watchlist, positions, portfolio P&L, fills and trading research links. The Academy includes persistent quizzes and interactive chart examples.
+- Ten executable strategy rules use chronological holdouts and explicit costs. Pre-trade reports explain the matching rule, historical metrics and reasons for withholding a recommendation. A synthetic practice draft transfers to the editable calculator and requires confirmation in the paper ticket.
+- The scanner supports trend, volume, momentum, breakout and relative strength, with horizon, regime, liquidity and volatility filters. The validated-strategies filter returns no matches without independent evidence.
+- The model page runs logistic regression and CPU XGBoost with purged chronological train/calibration/test periods, a prevalence baseline and persistent evaluation metrics. Forecast probabilities remain withheld pending independent forward validation.
+- Paper orders support market, limit, stop, target and stop/target brackets, with cancellation, cash and share reservations, and idempotent processing. Wallet figures reconcile to immutable fills. The demo and registered accounts are isolated.
+- Optional SMTP recovery and private Upstox data are wired to environment configuration. Historical CSV and synthetic data continue to work without external credentials.
 
-| Area | Implemented |
-| --- | --- |
-| Foundation | Next.js terminal and landing, FastAPI, PostgreSQL/SQLite migrations, Argon2id credentials, revocable sessions, demo, onboarding, preferences and account deletion |
-| Market research | NSE instrument search, candles and volume, data provenance, watchlist, heatmap, scanner filters and indicator/regime analysis on labeled synthetic or explicitly supplied historical CSV data |
-| Trade research | Pre-trade refusal when evidence is insufficient, long-side hypothetical planning, transaction and adverse execution assumptions, expiry expectancy, expandable audits |
-| Strategy research | Seven causal rules, daily event-based backtests, trade history and equity curves, development/holdout comparisons, validation issues and cost sensitivity, bounded Optuna search |
-| Models | Three-horizon calibrated logistic baseline, chronological purging, walk-forward and separate holdout metrics, reliability bins, output withheld pending validation |
-| Learning | Eight foundational lessons with exercises and scored persistent quiz progress, beginner/professional preference, deterministic curriculum mentor |
-| Simulation | Isolated virtual cash and holdings, market-style synthetic fills and idempotency, fill ledger, replay with a private price path and one-candle reveal, synthetic price-time book and cancellation |
-| Risk | Cash and sector exposure, correlation, volatility, stress and deterministic resampling for current synthetic paper holdings |
-| Delivery | Native startup, Compose and CI configuration, OpenAPI, engineering and financial methodology documentation |
+## Verification and constraints
 
-## Verification
+See [GitHub Actions](https://github.com/namangoyal176-10/QUANTENGINE/actions/workflows/ci.yml) for backend, frontend, build, dependency and Chromium browser results. The local host uses a production Next.js build and a separate PostgreSQL database. External SMTP delivery and an authenticated Upstox feed require credentials. Their application behavior is exercised with stand-ins in automated tests. The NSE instrument symbols were checked against the public provider instrument master. Public live data distribution requires a separate authorized data source and applicable licensing review.
 
-- Backend calculation, engine and API suite passed 26 tests, including the required ₹449.50 expectancy fixture, property-based sizing, concurrent idempotency, account isolation and replay cursor isolation.
-- Three frontend unit tests, strict TypeScript, ESLint, Ruff and the Next.js production build passed locally.
-- Applied Alembic migration `0001_workspace` to local SQLite and a dedicated PostgreSQL database. The local app is serving the PostgreSQL-backed API on port 8001 through the Next.js proxy on port 3000.
-- npm and Python runtime dependency audits returned no known vulnerabilities at the time of the check.
-- Local Playwright browser runs were blocked before page execution: Chromium could not register its macOS Mach rendezvous port and Firefox aborted on launch. The in-app browser connection timed out. All four Chromium browser journeys passed on GitHub Actions after scoping the command-palette selector.
-- A live HTTP smoke test passed through the Next.js proxy into PostgreSQL for sessions, charts, the financial fixture, paper reconciliation, quiz persistence, replay, strategy comparison, predictions, optimization, exchange and mentor.
-- Docker is unavailable on this host. Compose configuration is provided for an environment with Docker.
-
-## Pending scope and constraints
-
-- Authorized live and intraday provider adapters, fundamentals, news, exchange-session calendars, and corporate actions. CSV sources must be supplied and licensed by their operator.
-- OAuth, email verification/recovery, optional two-factor login, operational admin screens and audit log.
-- Complete technical-indicator catalog, advanced portfolio and journal analytics, full scanner configuration, full curriculum assessment depth, and evidence-backed live market mentor responses.
-- XGBoost/LightGBM challengers, validated trade-outcome models, independent forward validation, drift monitoring, prediction records and experiment/model registry. No validated probabilities or actionable recommendations are exposed.
-- Full strategy catalog, corporate-action handling, date-versioned broker/exchange charges, advanced limit/stop execution and portfolio-level historical simulation. Current fees and impact are illustrative. Optimization uses chronological development windows and an independent holdout within one run, with no persistent multi-run experiment registry.
-- Paper limit/stop/target orders and reservations, licensed historical replay, live notifications, shared rate limiting, Redis worker queue, WebSockets, and production monitoring.
-- Public deployment requires approval and production identity, licensing, regulatory and operational review.
-
-Next milestone is completing venue-aware data contracts and production authentication.
+Public actionable trade recommendations, unvalidated probability releases, real-money execution and public deployment remain unavailable. External provider news does not imply an independently validated sentiment score. Docker is configured but unavailable on this host.

@@ -2,7 +2,7 @@
 
 import { useState, type FormEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { api, inr, pct, type DataSource } from "./api";
+import { api, inr, pct, type DataSource, type Wallet } from "./api";
 import { Load, PageHeading, SymbolSelect } from "./market";
 
 type ExchangeEvent = { type: string; id?: string; maker?: string; taker?: string; ticks?: number; quantity?: number; reason?: string };
@@ -63,9 +63,14 @@ type RiskReport = { exposure: number; cash_weight: number; sectors: Record<strin
   bootstrap: { p05: number; median: number; p95: number; sessions: number; paths: number } | null };
 export function PortfolioRisk() {
   const query = useQuery({ queryKey: ["risk"], queryFn: () => api<RiskReport>("/portfolio/risk"), staleTime: 0 });
+  const wallet = useQuery({ queryKey: ["paper"], queryFn: () => api<Wallet>("/paper") });
   const risk = query.data;
   return <><PageHeading title="Portfolio risk" subtitle="Inspect cash, sector exposure and how current paper holdings respond to hypothetical stress." />
-    <Load pending={query.isPending} error={query.error} />
+    <Load pending={query.isPending || wallet.isPending} error={query.error ?? wallet.error} />
+    {wallet.data && <section className="panel inset" style={{ marginBottom: 16 }}><h2>Paper holdings</h2>
+      <p>Equity {inr(wallet.data.equity)} · Available cash {inr(wallet.data.available_cash)} · Unrealized P&L {inr(wallet.data.unrealized)}</p>
+      {wallet.data.holdings.length ? <dl className="stats-list">{wallet.data.holdings.map(item => <div key={item.symbol}><dt>{item.symbol} × {item.shares}</dt><dd>{inr(item.value)}</dd></div>)}</dl> : <p className="muted">No paper holdings yet.</p>}
+    </section>}
     {risk && <div className="dashboard-grid form-grid"><section className="panel inset"><h2>Exposure and dispersion</h2><dl className="stats-list">
       {[["Equity exposure", risk.exposure], ["Cash weight", risk.cash_weight], ["Annualized volatility", risk.volatility], ["Historical proxy drawdown", risk.historical_drawdown], ...Object.entries(risk.sectors)]
         .map(([label, value]) => <div key={String(label)}><dt>{label}</dt><dd>{pct(value as number | null)}</dd></div>)}</dl>

@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { AuthForm } from "../components/auth";
+import { Recovery } from "../components/recovery";
 import { Brand } from "../components/brand";
 import { DemoButton } from "../components/landing";
 
@@ -16,12 +17,11 @@ const content: Record<string, [string, string[]]> = {
     "Trade assumptions and user-supplied probabilities are hypothetical. The application withholds actionable market recommendations and unvalidated probability estimates."]],
   privacy: ["Privacy information", ["The workspace stores your account email, a hashed password, preferences and simulated activity in its configured database. Session cookies identify the workspace.",
     "Demo activity is isolated and expires. Registered users can delete their workspace from Settings. No broker credentials are collected."]],
-  "forgot-password": ["Password recovery", ["Password recovery requires an email service. This environment has no email delivery or password recovery integration."]],
-  "reset-password": ["Password reset", ["Password reset is unavailable in this environment."]],
   "verify-email": ["Email verification", ["Email verification is unavailable in this environment. Local account registration uses password authentication."]],
 };
 export default async function Page({ params }: { params: Promise<{ publicPage: string }> }) {
   const { publicPage } = await params;
+  if (publicPage === "forgot-password" || publicPage === "reset-password") return <Recovery reset={publicPage === "reset-password"} />;
   if (publicPage === "login" || publicPage === "register") return <AuthForm signup={publicPage === "register"} />;
   if (publicPage === "demo") return <main className="auth-wrap"><Brand /><div className="panel auth-card"><h1>Explore the demo</h1><p className="muted">Open an isolated workspace with ₹1,00,000 virtual capital and synthetic market data.</p><DemoButton /></div></main>;
   const entry = content[publicPage];

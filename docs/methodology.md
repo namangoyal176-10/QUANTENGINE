@@ -40,3 +40,13 @@ The model baseline is scikit-learn multinomial logistic regression with feature 
 ## Portfolio risk
 
 Current synthetic holdings are applied as fixed weights to 120 aligned daily returns. The sample standard deviation is annualized with √252. Pairwise Pearson correlation uses overlapping synthetic daily returns. The bootstrap independently samples 500 10-session paths with a fixed seed and compounds each path. Historical paths and stress results are hypothetical. They omit serial dependence, changing allocations and actual executable liquidity.
+
+## Additional research and execution rules
+
+EMA crossover detects a completed-session crossover of EMA(12) above EMA(26). The MACD rule detects a crossover of the MACD line above its 9-period signal EMA. RSI reversal requires RSI(14) to move back above 35. The relative-strength rule compares the gross 20-session return against Nifty 50 on aligned dates and requires a relative gain above 2% and a close above SMA(20). Volume-confirmed breakout adds a 1.5× relative-volume threshold to the momentum breakout.
+
+Both model algorithms use the same feature, label and chronological boundary policy. XGBoost uses a fixed shallow-tree configuration and raw multiclass margins for separate logistic calibration. The historical screening criteria require at least 100 holdout rows, at least 15 observations of each class, two viable walk-forward evaluations and lower holdout Brier and log losses than training prevalence. Independent prospective review remains a separate requirement, so model probabilities are withheld regardless of the retrospective result.
+
+Scanner horizon risk is 20-session annualized close volatility scaled by the square root of the selected sessions divided by 252. This is a volatility proxy under constant independent variance, rather than a forecast or drawdown bound. Liquidity is the trailing average of daily close multiplied by volume.
+
+Conditional orders reserve their maximum purchase cash plus fee or the shares to be sold. Within a new synthetic candle, opening-price gaps are resolved first. If a bracket hits both prices later inside a bar, the stop is applied. Paper advances require the current simulation cursor so repeating an advance after an uncertain network response cannot reveal two sessions or duplicate fills.

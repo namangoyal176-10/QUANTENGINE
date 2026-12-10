@@ -13,12 +13,74 @@ from engines.indicators import sma, technical
 STRATEGIES = {
     "breakout": "Momentum breakout",
     "ema": "EMA trend following",
+    "ema_cross": "EMA crossover",
+    "relative": "Relative strength",
+    "volume_breakout": "Volume-confirmed breakout",
     "reversion": "Mean reversion",
     "rsi": "RSI reversal",
     "macd": "MACD crossover",
     "bollinger": "Bollinger reversal",
     "vwap": "Rolling VWAP reversal",
 }
+
+
+RULES = {
+    "breakout": (
+        "Close above the highest high in the preceding lookback window",
+        "Trending or expanding range",
+        "Elevated",
+    ),
+    "ema": ("EMA(12) above EMA(26) and close above EMA(12)", "Persistent direction", "Moderate"),
+    "ema_cross": ("EMA(12) crosses above EMA(26) at the close", "Emerging trend", "Moderate"),
+    "relative": (
+        "20 common-session return beats Nifty 50 by 2% on a gross-relative basis and price exceeds SMA(20)",
+        "Broad benchmark coverage",
+        "Elevated",
+    ),
+    "volume_breakout": (
+        "Momentum breakout with at least 1.5 times prior 20-session volume",
+        "Expanding volume",
+        "Elevated",
+    ),
+    "reversion": ("Close rises while at least 2% below the lookback SMA", "Range-bound", "Elevated"),
+    "rsi": ("RSI(14) crosses back above 35", "Range-bound or recovering momentum", "Elevated"),
+    "macd": ("MACD crosses above its 9-period signal EMA", "Emerging trend", "Moderate"),
+    "bollinger": (
+        "Close returns above the lower 20-session Bollinger Band after the prior close was below its band",
+        "Range-bound",
+        "Elevated",
+    ),
+    "vwap": (
+        "Close crosses above the rolling daily volume-weighted proxy",
+        "Mean-reverting liquidity",
+        "Elevated",
+    ),
+}
+
+
+def relative_returns(rows, benchmark):
+    by_date = {row.date: row.close for row in benchmark}
+    common = [row for row in rows if row.date in by_date]
+    return {
+        row.date: (row.close / prior.close) / (by_date[row.date] / by_date[prior.date]) - 1
+        for prior, row in zip(common, common[20:], strict=False)
+    }
+
+
+def strategy_details(strategy, config):
+    entry, regime, risk = RULES[strategy]
+    return {
+        "id": strategy,
+        "name": STRATEGIES[strategy],
+        "entry": entry,
+        "exit": "Exit at stop, target, holding expiry or sample end. Ambiguous intrabar ties favor the stop.",
+        "stop_pct": config.stop_pct,
+        "target_pct": config.target_pct,
+        "max_hold": config.max_hold,
+        "regime": regime,
+        "risk": risk,
+        "limitations": "Daily candles cannot resolve intraday sequence. Fees and execution impact are assumptions.",
+    }
 
 
 class BacktestConfig(BaseModel):
@@ -32,21 +94,29 @@ class BacktestConfig(BaseModel):
     lookback: int = Field(default=20, ge=10, le=60)
 
 
-def signal(strategy, rows, lookback):
+def signal(strategy, rows, lookback, relative=None):
     current, previous = rows[-1], rows[-2]
     data = technical(rows)
     average = sma([row.close for row in rows], lookback)
     match strategy:
-        case "breakout":
-            return current.close > max(row.high for row in rows[-lookback - 1 : -1])
+        case "breakout" | "volume_breakout":
+            breakout = current.close > max(row.high for row in rows[-lookback - 1 : -1])
+            return breakout and (strategy == "breakout" or (data["relative_volume"] or 0) >= 1.5)
+        case "relative":
+            return relative is not None and relative > 0.02 and current.close > data["sma20"]
+        case "ema_cross":
+            before = technical(rows[:-1])
+            return before["ema12"] <= before["ema26"] and data["ema12"] > data["ema26"]
         case "ema":
             return data["ema12"] > data["ema26"] and current.close > data["ema12"]
         case "reversion":
             return current.close < average * 0.98 and current.close > previous.close
         case "rsi":
-            return data["rsi14"] < 35 and current.close > previous.close
+            return technical(rows[:-1])["rsi14"] <= 35 < data["rsi14"]
         case "macd":
-            return technical(rows[:-1])["macd_line"] <= 0 < data["macd_line"]
+            prior = technical(rows[:-1], extended=True)["macd_histogram"]
+            now = technical(rows, extended=True)["macd_histogram"]
+            return prior is not None and now is not None and prior <= 0 < now
         case "bollinger":
             prior_band = technical(rows[:-1])["bollinger_lower"]
             return previous.close < prior_band and current.close >= data["bollinger_lower"]
@@ -71,7 +141,7 @@ def exit_price(candle, stop, target, expired):
     return None
 
 
-def run(rows, strategy, config, start=0, end=None):
+def run(rows, strategy, config, start=0, end=None, relative=None):
     if strategy not in STRATEGIES:
         raise KeyError(strategy)
     fee = Decimal(config.fee_bps) / 10000
@@ -119,7 +189,12 @@ def run(rows, strategy, config, start=0, end=None):
                 )
                 position = None
         if position is None and index >= max(config.lookback + 1, 32) and index + 1 < end:
-            pending = signal(strategy, rows[max(0, index - 249) : index + 1], config.lookback)
+            pending = signal(
+                strategy,
+                rows[max(0, index - 249) : index + 1],
+                config.lookback,
+                relative.get(candle.date) if relative else None,
+            )
         value = float(cash) + (position[2] * candle.close if position else 0)
         peak = max(peak, value)
         drawdown = 1 - value / peak
@@ -141,6 +216,7 @@ def run(rows, strategy, config, start=0, end=None):
     return {
         "strategy": strategy,
         "name": STRATEGIES[strategy],
+        "rule": strategy_details(strategy, config),
         "trade_count": len(profits),
         "net_return": growth - 1 if growth is not None else None,
         "cagr": growth ** (252 / len(equity)) - 1 if growth is not None and len(equity) >= 252 else None,
@@ -157,14 +233,22 @@ def run(rows, strategy, config, start=0, end=None):
     }
 
 
-def compare(rows, strategies, config, data_kind):
+def compare(rows, strategies, config, data_kind, relative=None):
     split = int(len(rows) * 0.7)
     reports = []
     for strategy in strategies:
-        development = run(rows, strategy, config, end=split)
-        holdout = run(rows, strategy, config, start=split)
-        sensitivity = run(rows, strategy, config.model_copy(update={"fee_bps": config.fee_bps * 2}), start=split)
+        development = run(rows, strategy, config, end=split, relative=relative)
+        holdout = run(rows, strategy, config, start=split, relative=relative)
+        sensitivity = run(
+            rows,
+            strategy,
+            config.model_copy(update={"fee_bps": config.fee_bps * 2}),
+            start=split,
+            relative=relative,
+        )
         issues = []
+        if strategy == "relative" and not relative:
+            issues.append("Matching Nifty 50 history is required for relative strength")
         if data_kind == "synthetic":
             issues.append("Synthetic data cannot establish a real-market edge")
         if holdout["trade_count"] < 30:

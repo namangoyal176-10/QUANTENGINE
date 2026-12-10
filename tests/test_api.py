@@ -137,3 +137,102 @@ def test_scanner_filters_sector_sorts_and_discloses_signal_basis(app):
         assert all(item["reasons"] and item["data"]["kind"] == "synthetic" for item in result["candidates"])
         high_volume = client.get("/scanner?condition=unusual-volume").json()
         assert all(item["relative_volume"] >= 1.5 for item in high_volume["candidates"])
+
+
+def test_conditional_orders_reserve_capital_and_fill_once(app):
+    from quantengine.paper import START, paper_candle
+
+    with TestClient(app, headers=HEADERS) as a, TestClient(app, headers=HEADERS) as b:
+        a.post("/auth/demo")
+        b.post("/auth/demo")
+        key = str(uuid4())
+        limit = max(paper_candle("INFY", START + 1).open, paper_candle("INFY", START + 1).close)
+        buy = {"key": key, "symbol": "INFY", "shares": 30, "side": "buy", "kind": "limit", "limit": str(limit)}
+        expected = a.post("/paper/orders", json=buy)
+        assert expected.status_code == 200, expected.text
+        assert expected.json()["status"] == "open"
+        assert a.post("/paper/orders", json=buy).json() == expected.json()
+        wallet = a.get("/paper").json()
+        assert wallet["cash"] == "100000.00" and Decimal(wallet["available_cash"]) < Decimal(wallet["cash"])
+        assert not wallet["holdings"]
+        assert b.delete(f"/paper/orders/{key}").status_code == 404
+        assert a.post("/paper/orders", json={**buy, "key": str(uuid4())}).status_code == 409
+        path = f"/paper/advance?expected_cursor={START}"
+        assert len(a.post(path).json()["fills"]) == 1
+        assert a.post(path).json()["fills"] == []
+        wallet = a.get("/paper").json()
+        assert wallet["holdings"][0]["shares"] == 30 and wallet["reserved_cash"] == "0.00" and wallet["reconciled"]
+        assert a.post("/paper/orders", json=buy).json()["status"] == "filled"
+        sell = {
+            "key": str(uuid4()),
+            "symbol": "INFY",
+            "shares": 30,
+            "side": "sell",
+            "kind": "target",
+            "limit": "999999",
+        }
+        assert a.post("/paper/orders", json=sell).json()["status"] == "open"
+        assert a.get("/paper").json()["holdings"][0]["available_shares"] == 0
+        assert (
+            a.post(
+                "/paper/orders", json={**sell, "key": str(uuid4()), "kind": "market", "limit": None}
+            ).status_code
+            == 409
+        )
+        assert a.delete(f"/paper/orders/{sell['key']}").json()["status"] == "cancelled"
+        assert a.get("/paper").json()["holdings"][0]["available_shares"] == 30
+
+
+def test_password_reset_is_single_use_and_revokes_sessions(app, monkeypatch):
+    from quantengine import auth
+
+    for name in ("HOST", "FROM"):
+        monkeypatch.setenv(f"QUANTENGINE_SMTP_{name}", "example.com")
+    monkeypatch.setenv("QUANTENGINE_PUBLIC_ORIGIN", "http://localhost:3000")
+    received = {}
+    monkeypatch.setattr(auth, "send_recovery", lambda email, token: received.update({email: token}))
+    with TestClient(app, headers=HEADERS) as client:
+        register(client, "recovery")
+        email = "recovery@example.com"
+        response = client.post("/auth/password/request", json={"email": email})
+        assert response.status_code == 202
+        assert (
+            response.json() == client.post("/auth/password/request", json={"email": "unknown@example.com"}).json()
+        )
+        old_cookie = client.cookies.get("qe_session")
+        payload = {"token": received[email], "password": "Another-strong-phrase!"}
+        assert client.post("/auth/password/reset", json=payload).status_code == 204
+        assert client.get("/auth/me", headers={"Cookie": f"qe_session={old_cookie}"}).status_code == 401
+        assert client.post("/auth/password/reset", json=payload).status_code == 400
+        assert client.post("/auth/login", json={"email": email, "password": PASSWORD}).status_code == 401
+        assert (
+            client.post("/auth/login", json={"email": email, "password": payload["password"]}).status_code == 200
+        )
+
+
+def test_provider_authorization_and_tata_alias(app, monkeypatch):
+    from engines import upstox
+
+    monkeypatch.setenv("QUANTENGINE_UPSTOX_ACCESS_TOKEN", "mock-provider-token")
+    monkeypatch.setenv("QUANTENGINE_UPSTOX_OWNER_ID", "pending-owner")
+    monkeypatch.setattr(
+        upstox, "snapshot", lambda symbol: {"price": 100, "as_of": "2026-12-10T09:00:00+00:00", "symbol": symbol}
+    )
+    with TestClient(app, headers=HEADERS) as client:
+        assert client.get("/instruments?q=TATAMOTORS").json()[0]["symbol"] == "TMPV"
+        assert client.get("/stocks/TATAMOTORS").json()["symbol"] == "TMPV"
+        assert client.get("/stocks/TCS/quote").status_code == 401
+        register(client, "unlicensed")
+        assert client.get("/stocks/TCS/quote").status_code == 403
+        register(client, "licensed")
+        monkeypatch.setenv("QUANTENGINE_UPSTOX_OWNER_ID", client.get("/auth/me").json()["workspace_id"])
+        assert client.get("/market-integrations").json()["upstox"]
+        assert client.get("/stocks/TATAMOTORS/quote").json()["symbol"] == "TMPV"
+
+
+def test_prediction_is_recorded_without_publishing_probabilities(app):
+    with TestClient(app, headers=HEADERS) as client:
+        report = client.get("/predictions/INFY?horizon=5").json()
+        assert report["probabilities"] is None and report["validation"] is not None
+        assert client.get("/prediction-history/INFY").json() == [report]
+        assert not client.get("/prediction-history/TCS").json()

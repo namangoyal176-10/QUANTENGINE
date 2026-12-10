@@ -1,6 +1,8 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
+import Link from "next/link";
+import { useQuery } from "@tanstack/react-query";
 import { Calculator, ChevronDown, FlaskConical, ShieldCheck } from "lucide-react";
 import { api, inr, number, pct, type DataSource, type Stock } from "./api";
 import { MarketChart, type Curve } from "./chart";
@@ -39,7 +41,9 @@ type PlanResult = { quantity: number; affordable_quantity: number; gross_purchas
   planned_loss: string; costs: string; expectancy: string | null; reward_to_risk: string | null;
   break_even_probability: string | null; remaining_cash: string; risk_budget: string; exposure: string | null;
   audit: Record<string, Audit>; calculation_version: string; rounding: string; assumption: string; probability_source: string | null };
-type Report = { outcome: string; market: Stock | null; plan: PlanResult; reasons: string[]; prediction: string };
+type Rule = { id: string; name: string; entry: string; exit: string; stop_pct: number; target_pct: number; max_hold: number; regime: string; risk: string; limitations: string };
+type Candidate = Rule & { holdout: Pick<Runs, "net_return" | "win_rate" | "max_drawdown" | "trade_count">; evidence_issues: string[] };
+type Report = { candidate?: Candidate; holding_sessions?: number; practice_available?: boolean; outcome: string; market: Stock | null; plan: PlanResult; reasons: string[]; prediction: string };
 const initialFields = {
   entry: "500", target: "530", stop: "485", capital: "100000", risk_pct: "1", exposure_pct: "100",
   per_share_cost: "2", fixed_cost: "0", adverse_stop_cost: "0",
@@ -65,6 +69,26 @@ export function Planner({ symbol, setSymbol, mode, pretrade = false }: ResearchP
   const [audit, setAudit] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<Error | null>(null);
+  const [draft, setDraft] = useState<{ symbol: string; fields: typeof initialFields }>();
+  useEffect(() => {
+    if (pretrade) return;
+    const saved = window.sessionStorage.getItem("qe_strategy_plan");
+    if (!saved) return;
+    window.sessionStorage.removeItem("qe_strategy_plan");
+    try {
+      const plan = JSON.parse(saved);
+      queueMicrotask(() => { setFields(plan.fields); setDraft(plan); setHorizon(plan.horizon); });
+    } catch { /* Malformed drafts do not affect the calculator. */ }
+  }, [pretrade]);
+  async function useClose() {
+    setBusy(true); setError(null);
+    try {
+      const quote = await api<Stock>(`/stocks/${symbol}?mode=${mode}&limit=20`);
+      const entry = quote.close;
+      setFields(old => ({ ...old, entry: entry.toFixed(2), target: (entry * 1.06).toFixed(2), stop: (entry * 0.97).toFixed(2),
+        per_share_cost: (entry * 0.002).toFixed(2) }));
+    } catch (error) { setError(error as Error); } finally { setBusy(false); }
+  }
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); setBusy(true); setError(null); setResult(undefined); setReport(undefined); setAudit(null);
     const toRate = (value: string) => (Number(value) / 100).toFixed(8);
@@ -98,9 +122,10 @@ export function Planner({ symbol, setSymbol, mode, pretrade = false }: ResearchP
       ? "Review the market context, execution assumptions and evidence for a hypothetical decision."
       : "Size a hypothetical long position and audit each calculation."} />
     <div className="dashboard-grid form-grid">
-      <form className="panel inset stack" onSubmit={submit}><h2>Trade assumptions</h2>
+      <form className="panel inset stack" onSubmit={submit}><h2>Trade assumptions{draft ? ` · ${draft.symbol}` : ""}</h2>
         {pretrade && <div className="form-fields"><SymbolSelect symbol={symbol} setSymbol={setSymbol} />
           <label>Decision<select value={side} onChange={event => setSide(event.target.value)}><option value="buy">Hypothetical buy</option><option value="exit">Review an existing long</option></select></label></div>}
+        {pretrade && <button type="button" className="button secondary" onClick={useClose} disabled={busy}>Use latest research close</button>}
         <div className="form-fields">{(Object.keys(fields) as (keyof typeof fields)[]).map(key =>
           <label key={key}>{labels[key]}<input type="number" required min={["entry", "target", "stop", "risk_pct", "exposure_pct"].includes(key) ? "0.01" : "0"}
             max={["risk_pct", "exposure_pct"].includes(key) ? "100" : undefined} step="0.01" value={fields[key]} onChange={event => setFields(old => ({ ...old, [key]: event.target.value }))} /></label>)}
@@ -110,7 +135,7 @@ export function Planner({ symbol, setSymbol, mode, pretrade = false }: ResearchP
         {hypothesis && <div className="form-fields">{[["Target probability (%)", targetProb, setTargetProb], ["Stop probability (%)", stopProb, setStopProb], ["Expiry probability (%)", expiryProb, setExpiryProb]].map(([label, value, setter]) => <label key={String(label)}>{String(label)}<input type="number" min="0" max="100" step=".01" required value={String(value)} onChange={event => (setter as (value: string) => void)(event.target.value)} /></label>)}
           {Number(expiryProb) > 0 && <label>Conditional expiry price (₹)<input type="number" min=".01" step=".01" required value={expiryPrice} onChange={event => setExpiryPrice(event.target.value)} /></label>}
         </div>}
-        <button className="button primary" type="submit" disabled={busy}><Calculator size={17} />{busy ? "Calculating…" : pretrade ? "Run pre-trade analysis" : "Calculate trade plan"}</button><Load error={error} />
+        <button className="button primary" type="submit" disabled={busy}><Calculator size={17} />{busy ? "Calculating…" : pretrade ? "Analyze trade" : "Calculate trade plan"}</button><Load error={error} />
       </form>
       <div className="stack">
         {report && <section className="panel inset"><span className="pill caution">{report.outcome}</span><h2 className="top-gap">Evidence review</h2>
@@ -118,7 +143,24 @@ export function Planner({ symbol, setSymbol, mode, pretrade = false }: ResearchP
           <ul className="reason-list">{report.reasons.map(reason => <li key={reason}>{reason}</li>)}</ul><p className="eyebrow">{report.prediction}</p>
           {report.market && <dl className="stats-list">{[["RSI (14)", "rsi14"], ["ATR (14)", "atr14"], ["Relative volume", "relative_volume"], ["Annualized volatility", "volatility"]].map(([label,key]) => {
             const value = report.market?.technical[key]; return <div key={key}><dt>{label}</dt><dd>{typeof value === "number" ? key === "volatility" ? pct(value) : number(value) : "—"}</dd></div>;
-          })}</dl>}</section>}
+          })}</dl>}
+          {report.holding_sessions && <p>Planned holding period: {report.holding_sessions} sessions.</p>}
+          {report.market && <>
+            {report.market.fundamentals?.ratios.length ? <dl className="stats-list">
+              {report.market.fundamentals.ratios.map(ratio => <div key={ratio.name}><dt>{ratio.name} · company / sector</dt><dd>{ratio.company} / {ratio.sector}</dd></div>)}
+              <div><dt>Fundamentals source</dt><dd>{report.market.fundamentals.source}</dd></div>
+            </dl> : <p className="muted small">Fundamental ratios are unavailable for this report.</p>}
+            {report.market.news?.slice(0, 3).map(item => <p key={item.url}><a className="text-link" href={item.url} target="_blank" rel="noreferrer">{item.title}</a></p>)}
+            <p className="muted small">No independently validated news sentiment score is available.</p>
+          </>}
+          {report.candidate ? <div className="exercise"><h3>Candidate rule · {report.candidate.name}</h3>
+            <p>{report.candidate.entry}. {report.candidate.exit}</p><p>{report.candidate.regime} · {report.candidate.risk} research risk</p>
+            <p>Holdout net return {pct(report.candidate.holdout.net_return)} · Drawdown {pct(report.candidate.holdout.max_drawdown)} · Win rate {pct(report.candidate.holdout.win_rate)} · {report.candidate.holdout.trade_count} trades</p>
+            <ul className="reason-list">{report.candidate.evidence_issues.map(issue => <li key={issue}>{issue}</li>)}</ul>
+          </div> : <p className="muted">No candidate rule matched the latest completed session.</p>}
+          {report.practice_available && report.market && <Link className="button secondary top-gap" href="/terminal/planner"
+            onClick={() => window.sessionStorage.setItem("qe_strategy_plan", JSON.stringify({ symbol: report.market?.symbol, fields: submitted, horizon: report.holding_sessions }))}>Practice this strategy</Link>}
+          </section>}
         {result ? <section className="panel inset"><h2>Calculated position</h2><p className="muted small">Select a metric to inspect its formula and inputs.</p>
           <div className="result-grid">{cards.map(([key, label, value]) => <button key={key} aria-expanded={audit === key} onClick={() => setAudit(previous => previous === key ? null : key)}><span>{label} <ChevronDown size={13} /></span><strong>{value}</strong></button>)}</div>
           {audit && <MetricAudit audit={result.audit[audit]} display={cards.find(card => card[0] === audit)?.[2] ?? "—"} version={result.calculation_version} rounding={result.rounding} />}
@@ -128,6 +170,8 @@ export function Planner({ symbol, setSymbol, mode, pretrade = false }: ResearchP
             <div><dt>Remaining after cost reserve</dt><dd>{inr(result.remaining_cash)}</dd></div><div><dt>Two-outcome break-even rate</dt><dd>{pct(result.break_even_probability)}</dd></div></dl>
           <p className="small muted">{result.probability_source ?? "Expectancy is unavailable without a complete outcome distribution."}</p>
           <p className="small muted">{result.assumption}</p>
+          {draft && result.quantity > 0 && result.quantity <= 10000 && <Link className="button secondary" href="/terminal/paper"
+            onClick={() => window.sessionStorage.setItem("qe_paper_practice", JSON.stringify({ symbol: draft.symbol, shares: result.quantity, ...submitted }))}>Review simulated order</Link>}
         </section> : <section className="panel inset next-step"><ShieldCheck size={24} /><h2>Review planned downside</h2>
           <p>Enter your own assumptions to see how expenses and adverse execution affect position sizing. The starting values are an educational example.</p></section>}
         {result && <section className="panel inset levels"><h2>Hypothetical price levels</h2>{levels.map(level => <div key={level.name}><span>{level.name}</span><i className={level.color} /><strong>{inr(level.value)}</strong></div>)}</section>}
@@ -136,15 +180,15 @@ export function Planner({ symbol, setSymbol, mode, pretrade = false }: ResearchP
   </>;
 }
 
-type Runs = { name: string; strategy: string; trade_count: number; net_return: number | null; max_drawdown: number;
+type Runs = { rule: Rule; name: string; strategy: string; trade_count: number; net_return: number | null; max_drawdown: number;
   expectancy: number | null; cagr: number | null; sortino: number | null; benchmark_return: number | null; sharpe: number | null; win_rate: number | null;
-  profit_factor: number | null; equity: Curve["points"]; trades: { entry_date: string; exit_date: string; pnl: string; shares: number; reason: string }[] };
+  profit_factor: number | null; equity: Curve["points"]; trades: { entry: string; entry_date: string; exit_date: string; pnl: string; shares: number; reason: string }[] };
 type Exhibition = { data: DataSource; outcome: string; assumptions: string[];
   reports: { development: Runs; holdout: Runs; evidence_issues: string[]; double_fee_expectancy: number | null }[] };
 
-const strategyNames = { breakout: "Momentum breakout", ema: "EMA trend", reversion: "Mean reversion",
-  rsi: "RSI reversal", macd: "MACD crossover", bollinger: "Bollinger reversal", vwap: "VWAP reversal" };
+
 export function StrategyLab({ symbol, setSymbol, mode }: ResearchProps) {
+  const catalogue = useQuery({ queryKey: ["strategies"], queryFn: () => api<Record<string, Rule>>("/strategies") });
   const [picked, setPicked] = useState(["breakout", "ema", "reversion"]);
   const [fee, setFee] = useState("10");
   const [impact, setImpact] = useState("5");
@@ -152,6 +196,7 @@ export function StrategyLab({ symbol, setSymbol, mode }: ResearchProps) {
   const [lookback, setLookback] = useState("20");
   const [stop, setStop] = useState("3");
   const [target, setTarget] = useState("6");
+  const [holding, setHolding] = useState("12");
   const [selection, setSelection] = useState<"holdout" | "development">("holdout");
   const [result, setResult] = useState<Exhibition>();
   const [busy, setBusy] = useState(false);
@@ -160,7 +205,7 @@ export function StrategyLab({ symbol, setSymbol, mode }: ResearchProps) {
     event.preventDefault(); setError(null); setBusy(true); setResult(undefined);
     try { setResult(await api<Exhibition>("/backtests", "POST", { symbol, mode, strategies: picked,
       config: { fee_bps: Number(fee), execution_bps: Number(impact), capital, lookback: Number(lookback),
-        stop_pct: Number(stop), target_pct: Number(target) } })); }
+        stop_pct: Number(stop), target_pct: Number(target), max_hold: Number(holding) } })); }
     catch (error) { setError(error as Error); } finally { setBusy(false); }
   }
   return <><PageHeading title="Strategy lab" subtitle="Compare strategy rules under identical costs and execution assumptions." />
@@ -171,38 +216,50 @@ export function StrategyLab({ symbol, setSymbol, mode }: ResearchProps) {
       <label>Lookback sessions<input type="number" min="10" max="60" required value={lookback} onChange={event => setLookback(event.target.value)} /></label>
       <label>Stop (%)<input type="number" min="1" max="20" required value={stop} onChange={event => setStop(event.target.value)} /></label>
       <label>Target (%)<input type="number" min="1" max="50" required value={target} onChange={event => setTarget(event.target.value)} /></label>
-    </div><div className="choice-row">{Object.entries(strategyNames).map(([id, label]) => <label className="checkbox choice" key={id}><input type="checkbox" checked={picked.includes(id)} onChange={event => setPicked(old => event.target.checked ? [...old, id] : old.filter(value => value !== id))} />{label}</label>)}</div>
+      <label>Max holding sessions<input type="number" min="1" max="60" required value={holding} onChange={event => setHolding(event.target.value)} /></label>
+    </div><Load pending={catalogue.isPending} error={catalogue.error} /><div className="choice-row">{Object.entries(catalogue.data ?? {}).map(([id, rule]) => <label className="checkbox choice" key={id}><input type="checkbox" checked={picked.includes(id)} onChange={event => setPicked(old => event.target.checked ? [...old, id] : old.filter(value => value !== id))} />{rule.name}</label>)}</div>
     <div><button type="submit" disabled={busy || !picked.length} className="button primary"><FlaskConical size={17} />{busy ? "Running…" : "Run backtests"}</button></div><Load pending={busy} error={error} /></form>
     {result && <div className="stack top-gap"><section className="panel"><div className="block-heading"><div><h2>Equity curves</h2><p>{result.data.source}</p></div><div className="segments"><button className={selection === "holdout" ? "selected" : ""} onClick={() => setSelection("holdout")}>Holdout</button><button className={selection === "development" ? "selected" : ""} onClick={() => setSelection("development")}>Development</button></div></div>
       <MarketChart label="Strategy equity curves" curves={result.reports.map(item => ({ name: item[selection].name, points: item[selection].equity }))} />
       <div className="table-scroll"><table><thead><tr>{["Strategy", "Trades", "Net return", "Buy & hold", "Max drawdown", "CAGR", "Sharpe", "Sortino", "Win rate", "Profit factor", "Net P&L per trade"].map(heading => <th key={heading}>{heading}</th>)}</tr></thead><tbody>
         {result.reports.map(({ [selection]: run }) => <tr key={run.strategy}><td>{run.name}</td><td>{run.trade_count}</td><td>{pct(run.net_return)}</td><td>{pct(run.benchmark_return)}</td><td>{pct(run.max_drawdown)}</td><td>{pct(run.cagr)}</td><td>{number(run.sharpe)}</td><td>{number(run.sortino)}</td><td>{pct(run.win_rate)}</td><td>{number(run.profit_factor)}</td><td>{inr(run.expectancy)}</td></tr>)}
       </tbody></table></div></section><section className="panel inset"><h2>Strategy verification</h2><span className="pill caution top-gap">{result.outcome}</span>
-      {result.reports.map(item => <details key={item.holdout.strategy}><summary>{item.holdout.name}</summary><ul className="reason-list">{item.evidence_issues.map(issue => <li key={issue}>{issue}</li>)}</ul><p className="muted">Expectancy at double fees {inr(item.double_fee_expectancy)}</p>
+      {result.reports.map(item => <details key={item.holdout.strategy}><summary>{item.holdout.name}</summary>
+      <p>{item.holdout.rule.entry}. {item.holdout.rule.exit}</p>
+      <p className="muted">{item.holdout.rule.regime} · {item.holdout.rule.risk} risk · {item.holdout.rule.max_hold} sessions max · Stop {item.holdout.rule.stop_pct}% · Target {item.holdout.rule.target_pct}%</p>
+      <p className="muted">{item.holdout.rule.limitations}</p>
+      {item[selection].trades.at(-1) && <p>Last simulated entry was {inr(item[selection].trades.at(-1)?.entry)}.</p>}<ul className="reason-list">{item.evidence_issues.map(issue => <li key={issue}>{issue}</li>)}</ul><p className="muted">Expectancy at double fees {inr(item.double_fee_expectancy)}</p>
         <div className="table-scroll"><table><thead><tr>{["Entry date","Exit date","Shares","P&L","Exit reason"].map(text => <th key={text}>{text}</th>)}</tr></thead><tbody>{item[selection].trades.slice(-15).reverse().map(trade => <tr key={trade.entry_date}><td>{trade.entry_date}</td><td>{trade.exit_date}</td><td>{trade.shares}</td><td>{inr(trade.pnl)}</td><td>{trade.reason}</td></tr>)}</tbody></table></div></details>)}
       <ul className="reason-list">{result.assumptions.map(value => <li key={value}>{value}</li>)}</ul></section></div>}
   </>;
 }
 
-type PredictionResult = { status: string; reason: string; version: string; data: DataSource; threshold_return: number;
+type PredictionResult = { status: string; reason: string; version: string; data: DataSource; threshold_return: number; horizon: number;
   validation: { samples: number; log_loss: number; baseline_log_loss: number; brier: number; baseline_brier: number;
-    holdout_start: string; walk_forward_log_loss: number[]; reliability: { class: string; count: number; confidence: number; frequency: number }[] } | null };
+    holdout_start: string; passes_holdout_screen: boolean; walk_forward_log_loss: number[]; reliability: { class: string; count: number; confidence: number; frequency: number }[] } | null };
 export function Prediction({ symbol, setSymbol, mode }: ResearchProps) {
   const [horizon, setHorizon] = useState(5);
+  const [algorithm, setAlgorithm] = useState("logistic");
+  const history = useQuery({ queryKey: ["prediction-history", symbol, mode],
+    queryFn: () => api<PredictionResult[]>(`/prediction-history/${symbol}?mode=${mode}`) });
   const [result, setResult] = useState<PredictionResult>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<Error | null>(null);
   async function run(event: FormEvent) {
     event.preventDefault(); setError(null); setResult(undefined); setBusy(true);
-    try { setResult(await api<PredictionResult>(`/predictions/${symbol}?mode=${mode}&horizon=${horizon}`)); }
+    try { setResult(await api<PredictionResult>(`/predictions/${symbol}?mode=${mode}&horizon=${horizon}&algorithm=${algorithm}`)); await history.refetch(); }
     catch (error) { setError(error as Error); } finally { setBusy(false); }
   }
   return <><PageHeading title="Model evaluation" subtitle="Inspect how a calibrated baseline performed on later observations." />
     <form className="panel controls" onSubmit={run}><SymbolSelect symbol={symbol} setSymbol={setSymbol} /><label>Horizon<select value={horizon} onChange={event => setHorizon(Number(event.target.value))}>{[1, 5, 20].map(value => <option key={value} value={value}>{value} sessions</option>)}</select></label>
-      <button className="button primary" disabled={busy}>{busy ? "Evaluating…" : "Evaluate baseline"}</button></form><Load pending={busy} error={error} />
-    {result && <section className="panel inset top-gap"><span className="pill caution">{result.status}</span><h2 className="top-gap">{result.version}</h2><p>{result.reason}</p><p className="muted">{result.data.source} · {result.data.as_of} · Sideways threshold ±{pct(result.threshold_return)}</p>
-      {result.validation && <><dl className="stats-list"><div><dt>Holdout start / observations</dt><dd>{result.validation.holdout_start} / {result.validation.samples}</dd></div><div><dt>Log loss / baseline</dt><dd>{number(result.validation.log_loss)} / {number(result.validation.baseline_log_loss)}</dd></div><div><dt>Multiclass Brier score / baseline</dt><dd>{number(result.validation.brier)} / {number(result.validation.baseline_brier)}</dd></div><div><dt>Walk-forward log loss</dt><dd>{result.validation.walk_forward_log_loss.map(number).join(" / ") || "—"}</dd></div></dl>
+      <label>Model<select value={algorithm} onChange={event => setAlgorithm(event.target.value)}><option value="logistic">Logistic regression</option><option value="xgboost">XGBoost</option></select></label>
+      <button className="button primary" disabled={busy}>{busy ? "Evaluating…" : "Evaluate model"}</button></form><Load pending={busy} error={error} />
+    {result && <section className="panel inset top-gap"><span className="pill caution">{result.status}</span><h2 className="top-gap">{result.version}</h2><p>{result.reason}</p><p className="muted">{result.data.source} · {result.data.as_of} · {result.horizon} sessions · Sideways threshold ±{pct(result.threshold_return)}</p>
+      {result.validation && <><dl className="stats-list"><div><dt>Historical holdout screen</dt><dd>{result.validation.passes_holdout_screen ? "Passed" : "Insufficient"}</dd></div><div><dt>Holdout start / observations</dt><dd>{result.validation.holdout_start} / {result.validation.samples}</dd></div><div><dt>Log loss / baseline</dt><dd>{number(result.validation.log_loss)} / {number(result.validation.baseline_log_loss)}</dd></div><div><dt>Multiclass Brier score / baseline</dt><dd>{number(result.validation.brier)} / {number(result.validation.baseline_brier)}</dd></div><div><dt>Walk-forward log loss</dt><dd>{result.validation.walk_forward_log_loss.map(number).join(" / ") || "—"}</dd></div></dl>
         <details><summary>Calibration bins</summary><div className="table-scroll"><table><thead><tr><th>Class</th><th>Count</th><th>Mean probability</th><th>Observed frequency</th></tr></thead><tbody>{result.validation.reliability.map((bin, index) => <tr key={index}><td>{bin.class}</td><td>{bin.count}</td><td>{pct(bin.confidence)}</td><td>{pct(bin.frequency)}</td></tr>)}</tbody></table></div></details></>}
     </section>}
+    {history.data?.length ? <section className="panel inset top-gap"><h2>Saved evaluations</h2><dl className="stats-list">
+      {history.data.map((item, index) => <div key={index}><dt>{item.version} · {item.horizon} sessions · {item.data.as_of}</dt>
+        <dd>Log loss {number(item.validation?.log_loss)} · Brier {number(item.validation?.brier)}</dd></div>)}</dl></section> : null}
   </>;
 }

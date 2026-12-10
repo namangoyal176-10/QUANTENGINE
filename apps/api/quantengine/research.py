@@ -1,24 +1,51 @@
 """Market data and research routes with explicit availability and provenance."""
 
+import math
+import os
+from concurrent.futures import ThreadPoolExecutor
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 
 from engines import market_data
-from engines.backtesting import STRATEGIES, BacktestConfig, compare
+from engines.backtesting import STRATEGIES, BacktestConfig, compare, relative_returns, signal, strategy_details
 from engines.execution import ExchangeCommand, match
 from engines.financial_math import TradePlan, calculate
 from engines.indicators import technical
 from engines.prediction import evaluate
-from quantengine.auth import rate_limit
+from quantengine.auth import current, rate_limit, timestamp
+from quantengine.db import ModelEvaluation, transaction
 
 router = APIRouter(tags=["research"])
-Mode = Literal["synthetic", "historical"]
+Mode = Literal["synthetic", "historical", "upstox"]
+
+
+def require_upstox(request, mode):
+    if mode != "upstox":
+        return
+    owner = os.getenv("QUANTENGINE_UPSTOX_OWNER_ID", "").strip()
+    if not os.getenv("QUANTENGINE_UPSTOX_ACCESS_TOKEN") or not owner:
+        raise HTTPException(503, "Configure an Upstox Analytics Token and its private workspace owner")
+    with transaction(request.app.state.engine) as db:
+        account = current(db, request)
+        if account.demo or account.id != owner:
+            raise HTTPException(403, "This workspace is not authorized to access the private Upstox market feed")
+
+
+@router.get("/market-integrations")
+def integrations(request: Request):
+    try:
+        require_upstox(request, "upstox")
+    except HTTPException:
+        return {"upstox": False}
+    return {"upstox": True}
 
 
 def load(symbol, mode):
-    symbol = symbol.upper()
+    symbol = market_data.canonical(symbol)
     try:
         rows, source, version = market_data.series(symbol, mode)
     except KeyError as exc:
@@ -46,35 +73,100 @@ def instruments(q: str = Query(default="", max_length=60)):
     return [
         {"symbol": key, "name": name, "sector": sector}
         for key, (name, sector, _) in market_data.INSTRUMENTS.items()
-        if search in key.casefold() or search in name.casefold()
+        if search in key.casefold()
+        or search in name.casefold()
+        or any(search in alias.casefold() for alias, target in market_data.ALIASES.items() if target == key)
     ]
 
 
 @router.get("/markets")
-def markets(mode: Mode = "synthetic"):
-    entries, missing = [], []
-    for symbol in market_data.INSTRUMENTS:
+def markets(request: Request, mode: Mode = "synthetic"):
+    require_upstox(request, mode)
+    if mode == "upstox":
+        rate_limit(request, "provider-universe", 20, seconds=60)
+    return market_universe(mode)
+
+
+def market_universe(mode, *, extra=False):
+    def fetch(symbol):
         try:
             rows, source = load(symbol, mode)
         except HTTPException as exc:
-            missing.append({"symbol": symbol, "reason": exc.detail})
-            continue
+            return False, {"symbol": symbol, "reason": exc.detail}
         stats = technical(rows)
-        entries.append(
-            {
-                **snapshot(symbol, rows, source),
-                "regime": stats["regime"],
-                "relative_volume": stats.get("relative_volume"),
-                "volatility": stats.get("volatility"),
-                "breakout": stats.get("breakout", False),
-            }
-        )
-    return {"instruments": entries, "unavailable": missing, "kind": mode}
+        item = {
+            **snapshot(symbol, rows, source),
+            "regime": stats["regime"],
+            "relative_volume": stats.get("relative_volume"),
+            "volatility": stats.get("volatility"),
+            "breakout": stats.get("breakout", False),
+        }
+        if extra:
+            prior = technical(rows[:-1])["regime"]
+            trend = stats["regime"]
+            item.update(
+                {
+                    "liquidity": stats.get("liquidity_proxy"),
+                    "relative": benchmark_returns(rows, mode).get(rows[-1].date),
+                    "reversal": (prior, trend) if prior != trend else None,
+                }
+            )
+        return True, item
+
+    if mode == "upstox":
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            results = list(pool.map(fetch, market_data.INSTRUMENTS))
+    else:
+        results = [fetch(symbol) for symbol in market_data.INSTRUMENTS]
+    return {
+        "instruments": [item for ok, item in results if ok],
+        "unavailable": [item for ok, item in results if not ok],
+        "kind": mode,
+    }
 
 
 @router.get("/stocks/{symbol}")
-def stock(symbol: str, mode: Mode = "synthetic", limit: int = Query(default=120, ge=20, le=760)):
-    symbol = symbol.upper()
+def stock(
+    symbol: str,
+    request: Request,
+    mode: Mode = "synthetic",
+    limit: int = Query(default=120, ge=20, le=760),
+    period: Literal["daily", "weekly", "monthly"] = "daily",
+):
+    require_upstox(request, mode)
+    return market_stock(symbol, mode, limit, period)
+
+
+@router.get("/stocks/{symbol}/quote")
+def provider_quote(symbol: str, request: Request):
+    from engines.upstox import snapshot as quote_snapshot
+
+    require_upstox(request, "upstox")
+    rate_limit(request, "provider-quote", 90, seconds=60)
+    try:
+        return quote_snapshot(market_data.canonical(symbol))
+    except KeyError as exc:
+        raise HTTPException(404, "Unknown market symbol") from exc
+    except LookupError as exc:
+        raise HTTPException(503, str(exc)) from exc
+
+
+@router.get("/market-news/{symbol}")
+def market_news(symbol: str, request: Request):
+    from engines.upstox import headlines
+
+    require_upstox(request, "upstox")
+    rate_limit(request, "provider-news", 40, seconds=60)
+    try:
+        return headlines(market_data.canonical(symbol))
+    except KeyError as exc:
+        raise HTTPException(404, "Unknown news instrument") from exc
+    except (LookupError, TypeError) as exc:
+        raise HTTPException(503, str(exc)) from exc
+
+
+def market_stock(symbol, mode, limit, period="daily"):
+    symbol = market_data.canonical(symbol)
     rows, source = load(symbol, mode)
     stats = technical(rows, extended=True)
     try:
@@ -89,7 +181,8 @@ def stock(symbol: str, mode: Mode = "synthetic", limit: int = Query(default=120,
         pass
     return {
         **snapshot(symbol, rows, source),
-        "candles": market_data.chart(rows[-limit:]),
+        "candles": market_data.chart(market_data.aggregate(rows, period)[-limit:]),
+        "chart_period": period,
         "technical": stats,
         "fundamentals": None,
         "news": None,
@@ -110,9 +203,11 @@ class PreTrade(BaseModel):
 
 
 @router.post("/pretrade")
-def pretrade(data: PreTrade):
+def pretrade(data: PreTrade, request: Request):
+    require_upstox(request, data.mode)
+    rate_limit(request, "pretrade", 20, seconds=60)
     try:
-        report = stock(data.symbol, data.mode, 20)
+        report = market_stock(data.symbol, data.mode, 20)
     except HTTPException as exc:
         if exc.status_code != 503:
             raise
@@ -123,6 +218,43 @@ def pretrade(data: PreTrade):
             "reasons": [exc.detail],
             "prediction": "INSUFFICIENT PREDICTIVE EVIDENCE",
         }
+    rows, _ = load(data.symbol, data.mode)
+    config = BacktestConfig(max_hold=data.plan.holding_sessions)
+    relative = benchmark_returns(rows, data.mode)
+    candidate = None
+    if len(rows) >= 100:
+        for name in ("volume_breakout", "breakout", "relative", "ema_cross", "macd", "rsi", "bollinger", "ema"):
+            if signal(name, rows[-250:], config.lookback, relative.get(rows[-1].date)):
+                item = compare(rows[-760:], [name], config, data.mode, relative)["reports"][0]
+                evidence = item["holdout"]
+                candidate = {
+                    **strategy_details(name, config),
+                    "holdout": {
+                        key: evidence[key]
+                        for key in (
+                            "net_return",
+                            "max_drawdown",
+                            "win_rate",
+                            "trade_count",
+                            "benchmark_return",
+                            "expectancy",
+                        )
+                    },
+                    "evidence_issues": item["evidence_issues"],
+                }
+                break
+    if data.mode == "upstox" and report["symbol"] != "NIFTY50":
+        from engines.upstox import headlines, key_ratios
+
+        def optional(fetch):
+            try:
+                return fetch(report["symbol"])
+            except (LookupError, TypeError):
+                return None
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            news, fundamentals = pool.map(optional, (headlines, key_ratios))
+        report.update({"news": news, "fundamentals": fundamentals})
     reasons = [
         "Trade-specific target, stop and expiry probabilities have not been independently validated",
         "No strategy has passed independent forward validation",
@@ -130,7 +262,7 @@ def pretrade(data: PreTrade):
     if data.mode == "synthetic":
         reasons.append("Synthetic candle history is for demonstration")
     else:
-        reasons.append("Historical daily CSV data cannot support an actionable current market signal")
+        reasons.append("Historical closing data cannot support an actionable current market signal")
     if data.side == "exit":
         reasons.append("Exit research assumes an existing long. The calculator illustrates a new long plan.")
     result = calculate(data.plan)
@@ -139,6 +271,10 @@ def pretrade(data: PreTrade):
     return {
         "outcome": "NO TRADE",
         "market": report,
+        "candidate": candidate,
+        "holding_sessions": data.plan.holding_sessions,
+        "hypothetical": {"entry": data.plan.entry, "stop": data.plan.stop, "target": data.plan.target},
+        "practice_available": data.mode == "synthetic" and data.side == "buy" and result["quantity"] > 0,
         "plan": result,
         "reasons": reasons,
         "prediction": "INSUFFICIENT PREDICTIVE EVIDENCE",
@@ -148,17 +284,26 @@ def pretrade(data: PreTrade):
 class BacktestRequest(BaseModel):
     symbol: str
     mode: Mode = "synthetic"
-    strategies: list[str] = Field(min_length=1, max_length=7)
+    strategies: list[str] = Field(min_length=1, max_length=10)
     config: BacktestConfig = Field(default_factory=BacktestConfig)
+
+
+def benchmark_returns(rows, mode):
+    try:
+        benchmark, _ = load("NIFTY50", mode)
+    except HTTPException:
+        return {}
+    return relative_returns(rows, benchmark)
 
 
 @router.get("/strategies")
 def strategies():
-    return STRATEGIES
+    return {key: strategy_details(key, BacktestConfig()) for key in STRATEGIES}
 
 
 @router.post("/backtests")
 def backtest(data: BacktestRequest, request: Request):
+    require_upstox(request, data.mode)
     rate_limit(request, "backtests", 20, seconds=60)
     unique = list(dict.fromkeys(data.strategies))
     if set(unique) - STRATEGIES.keys():
@@ -166,16 +311,60 @@ def backtest(data: BacktestRequest, request: Request):
     rows, provenance = load(data.symbol, data.mode)
     if len(rows) < 100:
         raise HTTPException(422, "A backtest needs at least 100 candles")
-    return {"data": provenance, "config": data.config, **compare(rows[-1600:], unique, data.config, data.mode)}
+    return {
+        "data": provenance,
+        "config": data.config,
+        **compare(rows[-1600:], unique, data.config, data.mode, benchmark_returns(rows, data.mode)),
+    }
 
 
 @router.get("/predictions/{symbol}")
-def predictions(symbol: str, request: Request, horizon: int = 5, mode: Mode = "synthetic"):
+def predictions(
+    symbol: str,
+    request: Request,
+    horizon: int = 5,
+    mode: Mode = "synthetic",
+    algorithm: Literal["logistic", "xgboost"] = "logistic",
+):
     if horizon not in (1, 5, 20):
         raise HTTPException(422, "Horizon must be 1, 5 or 20 sessions")
+    require_upstox(request, mode)
     rate_limit(request, "prediction", 12, seconds=60)
     rows, source = load(symbol, mode)
-    return {"data": source, **evaluate(rows[-2000:], horizon, source["dataset_version"], mode)}
+    evaluation = evaluate(rows[-2000:], horizon, source["dataset_version"], mode, algorithm)
+    if validation := evaluation["validation"]:
+        key = (market_data.canonical(symbol), validation["evaluation_id"])
+        try:
+            with transaction(request.app.state.engine, write=True) as db:
+                if db.get(ModelEvaluation, key) is None:
+                    db.add(
+                        ModelEvaluation(
+                            symbol=key[0],
+                            evaluation_id=key[1],
+                            source=mode,
+                            result={"data": source, **evaluation},
+                            created=timestamp(),
+                        )
+                    )
+        except IntegrityError:
+            # Concurrent calculation can save the same immutable evaluation first.
+            with transaction(request.app.state.engine) as db:
+                if db.get(ModelEvaluation, key) is None:
+                    raise
+    return {"data": source, **evaluation}
+
+
+@router.get("/prediction-history/{symbol}")
+def prediction_history(symbol: str, request: Request, mode: Mode = "synthetic"):
+    require_upstox(request, mode)
+    with transaction(request.app.state.engine) as db:
+        query = (
+            select(ModelEvaluation)
+            .where(ModelEvaluation.symbol == market_data.canonical(symbol), ModelEvaluation.source == mode)
+            .order_by(ModelEvaluation.created.desc(), ModelEvaluation.evaluation_id)
+            .limit(20)
+        )
+        return [row.result for row in db.scalars(query)]
 
 
 class OptimizationRequest(BaseModel):
@@ -189,8 +378,9 @@ class OptimizationRequest(BaseModel):
 def optimization(data: OptimizationRequest, request: Request):
     from engines.optimization import optimize
 
+    require_upstox(request, data.mode)
     rate_limit(request, "optimization", 4, seconds=120)
-    if data.strategy not in STRATEGIES:
+    if data.strategy not in STRATEGIES or data.strategy == "relative":
         raise HTTPException(422, "Choose a supported strategy")
     rows, provenance = load(data.symbol, data.mode)
     if len(rows) < 250:
@@ -208,15 +398,42 @@ def exchange(commands: list[ExchangeCommand], request: Request):
 
 @router.get("/scanner")
 def scanner(
+    request: Request,
     mode: Mode = "synthetic",
-    condition: Literal["breakout", "momentum", "unusual-volume", "downtrend", "high-volatility", "all"] = "all",
+    condition: Literal[
+        "breakout",
+        "momentum",
+        "unusual-volume",
+        "downtrend",
+        "high-volatility",
+        "reversal",
+        "relative-strength",
+        "validated",
+        "all",
+    ] = "all",
     order_by: Literal["symbol", "change", "relative_volume", "volatility"] = "change",
     sector: str = Query(default="", max_length=40),
+    horizon: int = 5,
+    regime: Literal["all", "Bullish", "Bearish", "Sideways"] = "all",
+    min_liquidity: int = Query(default=0, ge=0, le=1000000000),
+    max_risk: float = Query(default=100, gt=0, le=100),
 ):
-    universe = markets(mode)
+    if horizon not in (1, 5, 20):
+        raise HTTPException(422, "Horizon must be 1, 5 or 20 sessions")
+    require_upstox(request, mode)
+    if mode == "upstox":
+        rate_limit(request, "provider-universe", 20, seconds=60)
+    universe = market_universe(mode, extra=True)
     candidates = []
     for item in universe["instruments"]:
         if item["symbol"] == "NIFTY50" or (sector and item["sector"] != sector):
+            continue
+        if regime != "all" and item["regime"] != regime:
+            continue
+        if min_liquidity and (item["liquidity"] is None or item["liquidity"] < min_liquidity):
+            continue
+        risk = item["volatility"] * math.sqrt(horizon / 252) if item["volatility"] is not None else None
+        if max_risk < 100 and (risk is None or risk * 100 > max_risk):
             continue
         reasons = {}
         if item["breakout"]:
@@ -229,9 +446,15 @@ def scanner(
             reasons["unusual-volume"] = "Latest volume is at least 1.5 times its prior 20-session average"
         if (item["volatility"] or 0) >= 0.35:
             reasons["high-volatility"] = "Annualized 20-session volatility is at least 35%"
+        if item["reversal"] and item["reversal"][1] != "Sideways" and item["reversal"][0] != "Insufficient data":
+            reasons["reversal"] = f"Trend regime moved from {item['reversal'][0]} to {item['reversal'][1]}"
+        if (item["relative"] or 0) > 0.02:
+            reasons["relative-strength"] = "20 common-session relative return exceeds 2% against Nifty 50"
         if condition != "all" and condition not in reasons:
             continue
-        candidates.append({**item, "reasons": list(reasons.values()) or ["No scanner condition matched"]})
+        candidates.append(
+            {**item, "horizon_risk": risk, "reasons": list(reasons.values()) or ["No scanner condition matched"]}
+        )
     if order_by == "symbol":
         candidates.sort(key=lambda item: item["symbol"])
     else:
@@ -240,5 +463,7 @@ def scanner(
         "candidates": candidates,
         "unavailable": universe["unavailable"],
         "kind": mode,
-        "validation": "Observed screening conditions; strategy edge is unvalidated",
+        "validation": "No strategy has independent forward validation"
+        if condition == "validated"
+        else "Observed screening conditions; strategy edge is unvalidated",
     }

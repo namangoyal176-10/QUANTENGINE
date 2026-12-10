@@ -4,15 +4,19 @@ import { useState } from "react";
 import Link from "next/link";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Activity, ArrowDownRight, ArrowRight, ArrowUpRight, BookOpen, CandlestickChart, Coins, Star, Target } from "lucide-react";
-import { api, inr, number, pct, type Quote, type Stock, type Wallet } from "./api";
+import { api, inr, number, pct, type Headline, type Quote, type Stock, type Wallet } from "./api";
 import { MarketChart } from "./chart";
 
 type Universe = { instruments: Quote[]; unavailable: { symbol: string; reason: string }[]; kind: string };
-export const symbols = ["RELIANCE", "INFY", "TCS", "HDFCBANK", "ICICIBANK", "BHARTIARTL", "NIFTY50"];
+
 
 export function SymbolSelect({ symbol, setSymbol, tradable = false }: { symbol: string; setSymbol: (value: string) => void; tradable?: boolean }) {
+  const instruments = useQuery({ queryKey: ["instruments"], queryFn: () => api<Pick<Quote, "symbol" | "name">[]>("/instruments") });
+  const list = instruments.data?.filter(item => !tradable || item.symbol !== "NIFTY50") ?? [];
   return <label>Instrument<select value={symbol} onChange={event => setSymbol(event.target.value)}>
-    {symbols.filter(item => !tradable || item !== "NIFTY50").map(item => <option key={item}>{item}</option>)}</select></label>;
+    {!list.some(item => item.symbol === symbol) && <option value={symbol}>{symbol}</option>}
+    {list.map(item => <option key={item.symbol} value={item.symbol}>{item.symbol} · {item.name}</option>)}</select>
+    {instruments.error && <span className="error">{instruments.error.message}</span>}</label>;
 }
 
 export function PageHeading({ title, subtitle, action }: { title: string; subtitle: string; action?: React.ReactNode }) {
@@ -32,6 +36,11 @@ export function Dashboard({ name, mode, openMarket }: { name: string; mode: stri
   const watch = useQuery({ queryKey: ["watchlist"], queryFn: () => api<string[]>("/watchlist") });
   const wallet = useQuery({ queryKey: ["paper"], queryFn: () => api<Wallet>("/paper") });
   const academy = useQuery({ queryKey: ["academy"], queryFn: () => api<{ lessons: unknown[]; progress: Record<string, { passed: boolean }> }>("/academy") });
+  const news = useQuery({ queryKey: ["news", "RELIANCE"], enabled: mode === "upstox",
+    queryFn: () => api<Headline[]>("/market-news/RELIANCE") });
+  const [range, setRange] = useState(60);
+  const benchmarkChart = useQuery({ queryKey: ["stock", "NIFTY50", mode, range],
+    queryFn: () => api<Stock>(`/stocks/NIFTY50?mode=${mode}&limit=${range}`) });
   const benchmark = quotes.data?.instruments.find(item => item.symbol === "NIFTY50");
   const [filter, setFilter] = useState("all");
   const markets = quotes.data?.instruments.filter(item => item.symbol !== "NIFTY50") ?? [];
@@ -44,9 +53,14 @@ export function Dashboard({ name, mode, openMarket }: { name: string; mode: stri
     <div className="metric-grid">
       <article className="panel metric"><div><span>Nifty 50</span><CandlestickChart size={17} /></div><strong>{inr(benchmark?.close)}</strong>{benchmark ? <Change change={benchmark.change} /> : <small>Benchmark unavailable</small>}</article>
       <article className="panel metric"><div><span>Virtual portfolio</span><Activity size={17} /></div><strong>{inr(wallet.data?.equity)}</strong><small>Synthetic close valuation</small></article>
-      <article className="panel metric"><div><span>Available cash</span><Coins size={17} /></div><strong>{inr(wallet.data?.cash)}</strong><small>Paper trading balance</small></article>
+      <article className="panel metric"><div><span>Available cash</span><Coins size={17} /></div><strong>{inr(wallet.data?.available_cash)}</strong><small>Paper trading balance</small></article>
       <article className="panel metric"><div><span>Academy progress</span><BookOpen size={17} /></div><strong>{progress}<small> / {academy.data?.lessons.length ?? "—"}</small></strong><small>Lessons passed</small></article>
     </div>
+    <section className="panel" style={{ marginBottom: 16 }}><div className="block-heading"><div><h2>Nifty 50 chart</h2><p>{benchmarkChart.data?.data.source ?? "Daily OHLCV"}</p></div>
+      <div className="segments" aria-label="Dashboard chart range">{[20, 60, 120].map(item => <button key={item} className={range === item ? "selected" : ""} onClick={() => setRange(item)}>{item}D</button>)}</div></div>
+      <Load pending={benchmarkChart.isPending} error={benchmarkChart.error} />
+      {benchmarkChart.data && <MarketChart candles={benchmarkChart.data.candles} height={245} />}
+    </section>
     <div className="dashboard-grid">
       <section className="panel"><div className="block-heading"><div><h2>Market overview</h2><p>Daily cash equity observations</p></div><div className="segments" aria-label="Market filters">
         {[["all", "All equities"], ["watchlist", "Watchlist"], ["breakouts", "Breakouts"]].map(([id, label]) => <button key={id} className={filter === id ? "selected" : ""} onClick={() => setFilter(id)}>{label}</button>)}</div></div>
@@ -62,6 +76,22 @@ export function Dashboard({ name, mode, openMarket }: { name: string; mode: stri
           style={{ opacity: Math.min(1, 0.73 + Math.abs(item.change) * 8) }}><strong>{item.symbol}</strong><span>{pct(item.change)}</span></button>)}</div></section>
         <section className="panel inset next-step"><Target size={22} /><h2>Before your next trade</h2><p>Inspect the planned loss, transaction costs and evidence behind a hypothetical position.</p><Link href="/terminal/pretrade" className="text-link">Open pre-trade research <ArrowRight size={15} /></Link></section>
       </div>
+    </div>
+    <div className="dashboard-grid form-grid top-gap">
+      <section className="panel inset"><h2>Portfolio and recent fills</h2>
+        <p>Realized {inr(wallet.data?.realized)} · Unrealized {inr(wallet.data?.unrealized)}</p>
+        <p className="muted">{wallet.data?.holdings.length ? wallet.data.holdings.map(item => `${item.symbol} × ${item.shares}`).join(" · ") : "No holdings yet."}</p>
+        {wallet.data?.fills.slice(0, 4).map(item => <p key={item.key}>{item.side === "buy" ? "Bought" : "Sold"} {item.shares} {item.symbol} at {inr(item.price)}</p>)}
+        <Link className="text-link" href="/terminal/paper">Open paper wallet <ArrowRight size={15} /></Link>
+      </section>
+      <section className="panel inset"><h2>Research opportunities</h2>
+        <p>{markets.filter(item => item.breakout).length} breakouts in the selected data. Independent validation is required before recommending a strategy.</p>
+        {mode === "upstox" ? <><h3>Latest Reliance headlines</h3><Load pending={news.isPending} error={news.error} />
+          {news.data?.slice(0, 3).map(item => <p key={item.url}><a className="text-link" href={item.url} target="_blank" rel="noreferrer">{item.title}</a></p>)}
+          {news.data?.length === 0 && <p className="muted small">No recent provider stories.</p>}</> : <p className="muted small">A market news feed is unavailable for this data source.</p>}
+        <Link className="text-link" href="/terminal/scanner">Open scanner <ArrowRight size={15} /></Link>
+        <br /><Link className="text-link" href="/terminal/strategies">Compare research strategies <ArrowRight size={15} /></Link>
+      </section>
     </div>
   </>;
 }
@@ -79,11 +109,14 @@ const indicatorNames = {
 
 export function Market({ symbol, setSymbol, mode, beginner }: { symbol: string; setSymbol: (value: string) => void; mode: string; beginner: boolean }) {
   const [limit, setLimit] = useState(120);
+  const [period, setPeriod] = useState("daily");
   const [error, setError] = useState("");
   const client = useQueryClient();
-  const result = useQuery({ queryKey: ["stock", symbol, mode, limit], queryFn: () => api<Stock>(`/stocks/${symbol}?mode=${mode}&limit=${limit}`) });
+  const result = useQuery({ queryKey: ["stock", symbol, mode, limit, period], queryFn: () => api<Stock>(`/stocks/${symbol}?mode=${mode}&limit=${limit}&period=${period}`) });
   const watch = useQuery({ queryKey: ["watchlist"], queryFn: () => api<string[]>("/watchlist") });
   const watched = watch.data?.includes(symbol) ?? false;
+  const quote = useQuery({ queryKey: ["broker-quote", symbol], enabled: mode === "upstox",
+    queryFn: () => api<{ price: number; as_of: string; source: string }>(`/stocks/${symbol}/quote`) });
   const stock = result.data;
   async function toggleWatch() {
     setError("");
@@ -92,13 +125,19 @@ export function Market({ symbol, setSymbol, mode, beginner }: { symbol: string; 
   }
   return <><PageHeading title="Market research" subtitle="Inspect the price history and quantitative context for an instrument."
     action={<Link className="button primary" href="/terminal/pretrade" onClick={() => window.sessionStorage.setItem("qe_selected_symbol", symbol)}><Target size={17} /> Pre-trade research</Link>} />
-    <div className="panel controls"><SymbolSelect symbol={symbol} setSymbol={setSymbol} /><button className="button secondary" onClick={toggleWatch}><Star size={16} fill={watched ? "currentColor" : "none"} />{watched ? "Remove from watchlist" : "Add to watchlist"}</button></div>
+    <div className="panel controls"><SymbolSelect symbol={symbol} setSymbol={setSymbol} />
+      <label>Candle timeframe<select value={period} onChange={event => setPeriod(event.target.value)}><option value="daily">Daily</option><option value="weekly">Weekly</option><option value="monthly">Monthly</option></select></label>
+      <button className="button secondary" onClick={toggleWatch}><Star size={16} fill={watched ? "currentColor" : "none"} />{watched ? "Remove from watchlist" : "Add to watchlist"}</button></div>
+    {mode === "upstox" && <section className="panel inset top-gap"><h2>Latest provider quote</h2><Load pending={quote.isPending} error={quote.error} />
+      {quote.data && <p>{inr(quote.data.price)} · Last trade {new Date(quote.data.as_of).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", timeZoneName: "short" })} · {quote.data.source}</p>}
+      <button className="button secondary" onClick={() => void quote.refetch()}>Refresh quote</button></section>}
     {error && <p className="error" role="alert">{error}</p>}<Load pending={result.isPending} error={result.error} />
     {stock && <div className="dashboard-grid"><section className="panel">
       <div className="block-heading"><div><h2>{stock.name}</h2><p>{stock.symbol} · {stock.sector}</p></div>
-        <div className="segments" aria-label="Candle range">{[20, 60, 120, 250].map(item => <button className={limit === item ? "selected" : ""} key={item} onClick={() => setLimit(item)}>{item}D</button>)}</div></div>
+        <div className="segments" aria-label="Candle range">{[20, 60, 120, 250].map(item => <button className={limit === item ? "selected" : ""} key={item} onClick={() => setLimit(item)}>{item}{period === "daily" ? "D" : period === "weekly" ? "W" : "M"}</button>)}</div></div>
       <div className="quote-line"><div><strong>{inr(stock.close)}</strong><Change change={stock.change} /></div><span className="pill">{stock.data.kind}</span></div>
-      <MarketChart candles={stock.candles} /><div className="chart-footer"><span>{stock.data.source}</span><span>As of {stock.data.as_of}</span></div>
+      <MarketChart candles={stock.candles} label={period === "daily" ? undefined : `${period} candlestick and volume chart`} />
+      {period !== "daily" && <p className="inset muted small">The latest chart bucket may be partial. Technical indicators use completed daily candles.</p>}<div className="chart-footer"><span>{stock.data.source}</span><span>As of {stock.data.as_of}</span></div>
     </section><section className="panel inset"><h2>{beginner ? "Chart signals" : "Technical indicators"}</h2>
       {beginner && <p className="muted small">Relative volume compares the latest session with its recent average. RSI describes recent price momentum.</p>}
       <dl className="stats-list">{Object.entries(indicatorNames).slice(0, beginner ? 6 : undefined).map(([key, label]) => {
@@ -108,30 +147,39 @@ export function Market({ symbol, setSymbol, mode, beginner }: { symbol: string; 
   </>;
 }
 
-type Scan = { candidates: (Quote & { reasons: string[] })[]; unavailable: Universe["unavailable"]; validation: string };
+type Scan = { candidates: (Quote & { reasons: string[]; liquidity: number | null; horizon_risk: number | null })[]; unavailable: Universe["unavailable"]; validation: string };
 const conditions = { all: "All equities", breakout: "Breakout", momentum: "Momentum", "unusual-volume": "Unusual volume",
-  downtrend: "Downtrend", "high-volatility": "High volatility" };
+  downtrend: "Downtrend", "high-volatility": "High volatility", reversal: "Trend reversal",
+  "relative-strength": "Relative strength", validated: "Validated strategies" };
 export function Scanner({ mode, openMarket }: { mode: string; openMarket: (symbol: string) => void }) {
   const [condition, setCondition] = useState("all");
   const [sector, setSector] = useState("");
   const [order, setOrder] = useState("change");
+  const [horizon, setHorizon] = useState("5");
+  const [regime, setRegime] = useState("all");
+  const [liquidity, setLiquidity] = useState("0");
+  const [risk, setRisk] = useState("100");
   const [watchedOnly, setWatchedOnly] = useState(false);
   const watch = useQuery({ queryKey: ["watchlist"], queryFn: () => api<string[]>("/watchlist") });
-  const scan = useQuery({ queryKey: ["scan", mode, condition, sector, order],
-    queryFn: () => api<Scan>(`/scanner?${new URLSearchParams({ mode, condition, sector, order_by: order })}`) });
+  const scan = useQuery({ queryKey: ["scan", mode, condition, sector, order, horizon, regime, liquidity, risk],
+    queryFn: () => api<Scan>(`/scanner?${new URLSearchParams({ mode, condition, sector, order_by: order, horizon, regime, min_liquidity: liquidity, max_risk: risk })}`) });
   const candidates = scan.data?.candidates.filter(item => !watchedOnly || watch.data?.includes(item.symbol)) ?? [];
   return <><PageHeading title="Opportunity scanner" subtitle="Filter observed price, trend and volume conditions across the research universe." />
     <div className="panel controls">
       <label>Condition<select value={condition} onChange={event => setCondition(event.target.value)}>{Object.entries(conditions).map(([key,label]) => <option value={key} key={key}>{label}</option>)}</select></label>
-      <label>Sector<select value={sector} onChange={event => setSector(event.target.value)}><option value="">All sectors</option>{["Banking","Energy","Technology","Telecom"].map(item => <option key={item}>{item}</option>)}</select></label>
+      <label>Sector<select value={sector} onChange={event => setSector(event.target.value)}><option value="">All sectors</option>{["Automotive","Banking","Consumer staples","Energy","Technology","Telecom"].map(item => <option key={item}>{item}</option>)}</select></label>
       <label>Sort by<select value={order} onChange={event => setOrder(event.target.value)}><option value="change">Daily change</option><option value="relative_volume">Relative volume</option><option value="volatility">Volatility</option><option value="symbol">Symbol</option></select></label>
+      <label>Risk horizon<select value={horizon} onChange={event => setHorizon(event.target.value)}>{["1","5","20"].map(item => <option key={item} value={item}>{item} sessions</option>)}</select></label>
+      <label>Market regime<select value={regime} onChange={event => setRegime(event.target.value)}><option value="all">Any regime</option>{["Bullish","Bearish","Sideways"].map(item => <option key={item}>{item}</option>)}</select></label>
+      <label>Minimum traded value<select value={liquidity} onChange={event => setLiquidity(event.target.value)}><option value="0">Any liquidity</option><option value="10000000">₹1 crore / day</option><option value="100000000">₹10 crore / day</option><option value="500000000">₹50 crore / day</option></select></label>
+      <label>Max horizon volatility<select value={risk} onChange={event => setRisk(event.target.value)}><option value="100">Any level</option><option value="2">2%</option><option value="5">5%</option><option value="10">10%</option></select></label>
       <label className="checkbox"><input type="checkbox" checked={watchedOnly} onChange={event => setWatchedOnly(event.target.checked)} /> My watchlist only</label>
     </div>
     <section className="panel"><div className="block-heading"><div><h2>Research observations</h2><p>{scan.data?.validation ?? "Causal daily data"}</p></div><span className="pill">{mode}</span></div>
       <Load pending={scan.isPending} error={scan.error} />
-      {scan.data && (candidates.length ? <div className="table-scroll"><table><thead><tr>{["Symbol","Close","Daily change","Regime","Relative volume","Volatility","Why it appears","As of"].map(heading => <th key={heading}>{heading}</th>)}</tr></thead>
+      {scan.data && (candidates.length ? <div className="table-scroll"><table><thead><tr>{["Symbol","Close","Daily change","Regime","Relative volume","Horizon volatility","Traded value proxy","Why it appears","As of"].map(heading => <th key={heading}>{heading}</th>)}</tr></thead>
         <tbody>{candidates.map(item => <tr key={item.symbol}><td><button className="table-symbol" onClick={() => openMarket(item.symbol)}>{item.symbol}<small>{item.name}</small></button></td>
-          <td>{inr(item.close)}</td><td><Change change={item.change} /></td><td>{item.regime}</td><td>{number(item.relative_volume)}</td><td>{pct(item.volatility)}</td><td>{item.reasons.join(" · ")}</td><td>{item.data.as_of}</td></tr>)}</tbody></table></div>
+          <td>{inr(item.close)}</td><td><Change change={item.change} /></td><td>{item.regime}</td><td>{number(item.relative_volume)}</td><td>{pct(item.horizon_risk)}</td><td>{inr(item.liquidity)}</td><td>{item.reasons.join(" · ")}</td><td>{item.data.as_of}</td></tr>)}</tbody></table></div>
         : <p className="inset muted">{scan.data.unavailable.length ? scan.data.unavailable[0].reason : "No equities match these conditions."}</p>)}
     </section>
   </>;

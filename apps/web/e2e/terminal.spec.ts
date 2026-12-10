@@ -31,11 +31,13 @@ test("demo dashboard, search, chart controls, watchlist and audited trade plan",
   await expect(page.getByText("QuantEngine deterministic synthetic dataset")).toBeVisible();
   await page.getByRole("button", { name: "60D", exact: true }).click();
   await expect(page.getByRole("img", { name: "Daily candlestick and volume chart" })).toBeVisible();
+  await page.getByLabel("Candle timeframe").selectOption("weekly");
+  await expect(page.getByRole("img", { name: "weekly candlestick and volume chart" })).toBeVisible();
   await page.getByRole("button", { name: "Add to watchlist" }).click();
   await expect(page.getByRole("button", { name: "Remove from watchlist" })).toBeVisible();
   await page.getByRole("link", { name: "Pre-trade research" }).click();
   await page.getByLabel("Use my hypothetical probabilities").check();
-  await page.getByRole("button", { name: "Run pre-trade analysis" }).click();
+  await page.getByRole("button", { name: "Analyze trade" }).click();
   await expect(page.getByText("NO TRADE", { exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: /Risk-constrained shares 58/ })).toBeVisible();
   await expect(page.getByRole("button", { name: /Hypothetical expectancy ₹449.50/ })).toBeVisible();
@@ -56,6 +58,9 @@ test("persistent account settings, quiz progress and isolated paper wallet", asy
   await page.getByLabel("Email", { exact: true }).fill(email);
   await page.getByLabel("Password", { exact: true }).fill(password);
   await page.getByRole("button", { name: "Create account" }).click();
+  await expect(page).toHaveURL(/\/terminal$/);
+  await expect(page.getByRole("heading", { name: /Welcome,/ })).toBeVisible();
+  await page.getByRole("link", { name: "Settings", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Set up your workspace" })).toBeVisible();
   await page.getByLabel("Display name").fill("Anika");
   await page.getByLabel("Learning objective").fill("Understand risk");
@@ -91,15 +96,19 @@ test("persistent account settings, quiz progress and isolated paper wallet", asy
 
 test("strategy comparison, model validation, optimization and replay", async ({ page }) => {
   await demo(page);
-  await page.getByRole("link", { name: "Strategy lab", exact: true }).click();
+  await page.getByRole("link", { name: "Trading Strategies", exact: true }).click();
   await page.getByRole("button", { name: "Run backtests" }).click();
   await expect(page.getByRole("img", { name: "Strategy equity curves" })).toBeVisible();
   await expect(page.getByText("NO VALIDATED STRATEGY")).toBeVisible();
   await page.getByRole("button", { name: "Development", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Strategy verification" })).toBeVisible();
-  await page.getByRole("link", { name: "Model evaluation", exact: true }).click();
-  await page.getByRole("button", { name: "Evaluate baseline" }).click();
+  await page.getByRole("link", { name: "AI Predictions", exact: true }).click();
+  await page.getByRole("button", { name: "Evaluate model" }).click();
   await expect(page.getByText("INSUFFICIENT PREDICTIVE EVIDENCE")).toBeVisible();
+  await expect(page.getByText("Log loss / baseline")).toBeVisible();
+  await page.getByLabel("Model", { exact: true }).selectOption("xgboost");
+  await page.getByRole("button", { name: "Evaluate model" }).click();
+  await expect(page.getByRole("heading", { name: "xgboost-purged-v2" })).toBeVisible();
   await expect(page.getByText("Log loss / baseline")).toBeVisible();
   await page.getByRole("link", { name: "Strategy optimizer" }).click();
   await page.getByLabel("Search trials").fill("3");
@@ -132,4 +141,51 @@ test("responsive landing, mobile controls and synthetic exchange", async ({ page
   await page.getByRole("button", { name: "Submit command" }).click();
   await expect(page.getByRole("cell", { name: "fill", exact: true })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+});
+
+
+test("feature deep links, practice confirmation and conditional order lifecycle", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("link", { name: /Pre-trade intelligence/ }).click();
+  await page.getByRole("button", { name: "Explore demo" }).click();
+  await expect(page.getByRole("heading", { name: "Analyze before trading" })).toBeVisible();
+  await page.getByRole("button", { name: "Use latest research close" }).click();
+  await expect(page.getByLabel("Entry price (₹)")).not.toHaveValue("500");
+  await page.getByRole("button", { name: "Analyze trade" }).click();
+  await expect(page.getByText("NO TRADE", { exact: true })).toBeVisible();
+  await page.getByRole("link", { name: "Practice this strategy" }).click();
+  await page.getByRole("button", { name: "Calculate trade plan" }).click();
+  await page.getByRole("link", { name: "Review simulated order" }).click();
+  const submit = page.getByRole("button", { name: "Submit paper order" });
+  await expect(submit).toBeDisabled();
+  await page.getByLabel("Order type").selectOption("limit");
+  await page.getByLabel("Limit or target (₹)").fill("1");
+  await page.getByLabel("Confirm this simulated order").check();
+  await submit.click();
+  await expect(page.getByText("Order open.", { exact: false })).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Cancel order" })).toBeVisible();
+  await page.getByRole("button", { name: "Advance simulation" }).click();
+  await expect(page.getByText(/59 remaining/)).toBeVisible();
+  await page.getByRole("button", { name: "Cancel order" }).click();
+  await expect(page.getByRole("cell", { name: "cancelled", exact: true })).toBeVisible();
+});
+
+
+test("all sidebar routes mount a workspace page", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", error => errors.push(error.message));
+  await demo(page);
+  const nav = page.getByRole("navigation", { name: "Workspace" });
+  const links = await nav.getByRole("link").evaluateAll(items => items.map(item => ({
+    title: item.textContent?.trim() ?? "", path: item.getAttribute("href")
+  })));
+  expect(links.length).toBeGreaterThanOrEqual(15);
+  for (const link of links) {
+    await nav.getByRole("link", { name: link.title, exact: true }).click();
+    await expect(page).toHaveURL(new URL(link.path!, page.url()).href);
+    await expect(nav.getByRole("link", { name: link.title, exact: true })).toHaveAttribute("aria-current", "page");
+    await expect(page.getByRole("main").getByRole("heading", { level: 1 })).toBeVisible();
+  }
+  expect(errors).toEqual([]);
 });

@@ -7,14 +7,17 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
-from quantengine import auth, research, workspace
+from quantengine import auth, paper, research, workspace
 from quantengine.db import engine
 
 
 def create_app(database=engine):
     app = FastAPI(title="QuantEngine AI", version="0.1.0")
     app.state.engine = database
-    origins = set(os.getenv("QUANTENGINE_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000").split(","))
+    origins = {
+        origin.strip()
+        for origin in os.getenv("QUANTENGINE_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000").split(",")
+    }
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(_request: Request, error: RequestValidationError):
@@ -42,6 +45,7 @@ def create_app(database=engine):
     app.include_router(auth.router)
     app.include_router(research.router)
     app.include_router(workspace.router)
+    app.include_router(paper.router)
     return app
 
 

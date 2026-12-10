@@ -287,3 +287,6 @@ fieldset .choice { margin-top: 7px; }
   .inset { padding: 14px; }
   .segments button { padding-inline: 6px; }
 }
+
+.feature-link:hover { border-color: var(--accent); background: var(--panel-alt); }
+@media (max-width: 700px) { .public-nav { flex-wrap: wrap; } .public-nav nav { order: 3; display: flex; width: 100%; gap: 16px; } }

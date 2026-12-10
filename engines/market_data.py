@@ -17,8 +17,20 @@ INSTRUMENTS = {
     "TCS": ("Tata Consultancy Services", "Technology", 3650),
     "HDFCBANK": ("HDFC Bank", "Banking", 1730),
     "ICICIBANK": ("ICICI Bank", "Banking", 1150),
+    "SBIN": ("State Bank of India", "Banking", 800),
+    "ITC": ("ITC Limited", "Consumer staples", 420),
+    "TMPV": ("Tata Motors Passenger Vehicles", "Automotive", 400),
+    "TMCV": ("Tata Motors Commercial Vehicles", "Automotive", 350),
     "BHARTIARTL": ("Bharti Airtel", "Telecom", 1470),
 }
+
+
+ALIASES = {"TATAMOTORS": "TMPV"}
+
+
+def canonical(symbol: str) -> str:
+    value = symbol.upper().strip()
+    return ALIASES.get(value, value)
 
 
 @dataclass(frozen=True)
@@ -39,13 +51,13 @@ class Candle:
 
 
 @lru_cache(maxsize=32)
-def demo_candles(symbol: str, replay_seed: str = "") -> tuple[Candle, ...]:
+def demo_candles(symbol: str, replay_seed: str = "", count: int = 760) -> tuple[Candle, ...]:
     _, _, base = INSTRUMENTS[symbol]
     rng = random.Random(f"quantengine-v1:{symbol}:{replay_seed}" if replay_seed else f"quantengine-v1:{symbol}")
     day = date(2022, 1, 3)
     close = float(base)
     candles = []
-    for index in range(760):
+    for index in range(count):
         while day.weekday() > 4:
             day += timedelta(days=1)
         start = close * (1 + rng.gauss(0, 0.004))
@@ -94,12 +106,16 @@ def series(symbol: str, mode: str):
         raise KeyError(symbol)
     if mode == "synthetic":
         return demo_candles(symbol), "QuantEngine deterministic synthetic dataset", "qe-synthetic-v1"
+    if mode == "upstox":
+        from engines.upstox import history
+
+        return history(symbol)
     return historical(symbol)
 
 
 def provenance(rows: tuple[Candle, ...], mode: str, source: str, version: str) -> dict:
     return {
-        "kind": mode,
+        "kind": "historical" if mode == "upstox" else mode,
         "source": source,
         "dataset_version": version,
         "as_of": rows[-1].date,
@@ -110,3 +126,28 @@ def provenance(rows: tuple[Candle, ...], mode: str, source: str, version: str) -
 
 def chart(rows: tuple[Candle, ...]) -> list[dict]:
     return [asdict(row) for row in rows]
+
+
+def aggregate(rows: tuple[Candle, ...], period: str) -> tuple[Candle, ...]:
+    if period == "daily":
+        return rows
+    buckets: dict[str, list[Candle]] = {}
+    for row in rows:
+        trading_day = date.fromisoformat(row.date)
+        start = (
+            trading_day - timedelta(days=trading_day.weekday())
+            if period == "weekly"
+            else trading_day.replace(day=1)
+        )
+        buckets.setdefault(start.isoformat(), []).append(row)
+    return tuple(
+        Candle(
+            key,
+            items[0].open,
+            max(item.high for item in items),
+            min(item.low for item in items),
+            items[-1].close,
+            sum(item.volume for item in items),
+        )
+        for key, items in buckets.items()
+    )

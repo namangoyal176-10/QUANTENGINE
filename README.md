@@ -8,10 +8,13 @@
 
 ## Explore
 
-1. Open the landing page and choose **Explore demo**. A private session starts with ₹1,00,000 virtual cash and labeled synthetic quotes.
+1. Open the landing page and choose **Explore demo**, or select a feature card to open that workspace page directly. A private session starts with ₹1,00,000 virtual cash and labeled synthetic quotes.
 2. Search for an instrument, inspect candles or try **Analyze before trading**. The planner opens with a worked example. Enable hypothetical probabilities to calculate its illustrative expectancy.
 3. Open **Strategy lab** for identical-assumption comparisons on development and holdout data. **Model evaluation** shows validation metrics while withholding predictive probabilities.
 4. Complete an Academy quiz, book a paper fill, reconcile the journal, or try replay and the synthetic order book.
+5. For a synthetic long research report, choose **Practice this strategy**, recalculate the editable plan, then explicitly confirm the order in the paper ticket. The research report and paper order stay separate.
+
+Registration and login both redirect to [the trading dashboard](http://localhost:3000/terminal). The [login](http://localhost:3000/login), [registration](http://localhost:3000/register), [paper wallet](http://localhost:3000/terminal/paper), [strategy analysis](http://localhost:3000/terminal/strategies) and [pre-trade report](http://localhost:3000/terminal/pretrade) are direct routes.
 
 ## Run natively
 
@@ -36,7 +39,23 @@ Copy `.env.example` to `.env`, set a URL-safe `QUANTENGINE_POSTGRES_PASSWORD`, t
 
 ## Connect a historical dataset
 
-Set `QUANTENGINE_HISTORICAL_DIR` and `QUANTENGINE_HISTORICAL_SOURCE`. Supply permitted daily CSVs named by instrument, such as `RELIANCE.csv` and `NIFTY50.csv`, with columns `date,open,high,low,close,volume` and ordered ISO dates. Select **Authorized historical CSV** in the terminal. The application reports unavailable symbols explicitly. Paper trading and the exchange always use synthetic prices. OAuth, broker connectivity and email delivery are unavailable in the current build.
+Set `QUANTENGINE_HISTORICAL_DIR` and `QUANTENGINE_HISTORICAL_SOURCE`. Supply permitted daily CSVs named by instrument, such as `RELIANCE.csv` and `NIFTY50.csv`, with columns `date,open,high,low,close,volume` and ordered ISO dates. Select **Authorized historical CSV** in the terminal. The application reports unavailable symbols explicitly. Paper trading and the exchange always use synthetic prices. OAuth is unavailable. To give a registered account password recovery, set the SMTP settings below.
+
+### Private Upstox market data
+
+Use the [Upstox Analytics Token](https://upstox.com/developer/api-documentation/analytics-token/) from your own Upstox account. In QuantEngine, register and copy your **Workspace ID** from Settings. Set `QUANTENGINE_UPSTOX_OWNER_ID` to that ID and `QUANTENGINE_UPSTOX_ACCESS_TOKEN` to the token in your local `.env`, then restart. Only that existing account can select **Authorized Upstox daily and quote**. The setting is intended for the broker account holder's own private research. Review [Upstox's usage policy](https://upstox.com/developer/api-documentation/api-usage-policy/) before enabling it. Third-party and demo workspaces must use data licensed for their users or the synthetic dataset.
+
+The adapter reads completed daily candles, timestamped quote snapshots, recent headlines and available key ratios. Provider quote snapshots can be delayed or stale. Candles always show their last completed session. The public Upstox NSE instrument master was used to verify the supported symbols. Search for `TATAMOTORS` redirects the symbol lookup to `TMPV`; `TMCV` is also available as a distinct instrument. See [NSE's symbol change notice](https://nsearchives.nseindia.com/corporate/vinodn_16102025185058_CML70875.pdf).
+
+### Password recovery and XGBoost
+
+For password recovery, set `QUANTENGINE_PUBLIC_ORIGIN` to your exact frontend URL and fill the SMTP host, sender and optional login variables from `.env.example`. The provider must support implicit TLS, normally on port 465. Reset links expire after 30 minutes and each reset revokes existing sessions.
+
+The **AI Predictions** page runs the selected logistic regression or XGBoost model and saves historical evaluations. On macOS, XGBoost needs an ARM-compatible OpenMP library. Install Homebrew's `libomp` or set `DYLD_FALLBACK_LIBRARY_PATH` to an existing compatible library directory before startup. The local verification used the OpenMP library installed with Anaconda. For financial data, choose authorized historical CSV or private Upstox data when permitted. Synthetic tests exercise the pipeline only. Release of probabilities also requires independent prospective review.
+
+### Conditional paper orders
+
+Market tickets fill at the current synthetic settlement mark. Limit, stop, target and bracket tickets reserve cash or shares while open. Choose **Advance simulation** to reveal the next candle and evaluate triggers. A gap can fill a stop at a worse price. A bracket resolves ambiguous within-bar order in favor of the stop once opening prices are accounted for. Cancel an open order to release the reservation. The clock has 60 forward sessions, after which unfilled orders expire. An educational practice plan does not place an order until the paper ticket is confirmed.
 
 ## Architecture
 
