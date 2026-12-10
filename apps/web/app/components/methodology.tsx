@@ -25,7 +25,7 @@ const topics = [
 ];
 
 type Result = { quantity: number; potential_profit: string; planned_loss: string; expectancy: string | null; break_even_probability: string | null };
-export function Methodology() {
+export function Methodology({ signedIn }: { signedIn: boolean }) {
   const [advanced, setAdvanced] = useState(false);
   const [risk, setRisk] = useState("1");
   const [result, setResult] = useState<Result>();
@@ -45,8 +45,8 @@ export function Methodology() {
         <button className={advanced ? "selected" : ""} onClick={() => setAdvanced(true)}>Advanced</button></div></div>
     {topics.map(([heading, basic, detail]) => <details key={heading}><summary>{heading}</summary><p>{basic}</p>{advanced && <p>{detail}</p>}</details>)}
     <section className="panel inset top-gap"><h2>Worked example</h2><p>Hypothetical entry ₹500, target ₹530, stop ₹485 and ₹2 round-trip cost per share. The example assigns 55% to the target and 45% to the stop.</p>
-      <form className="controls" onSubmit={calculate}><label>Planned risk budget (%)<input type="number" min=".01" max="100" step=".01" required value={risk} onChange={event => setRisk(event.target.value)} /></label>
-        <button className="button primary" disabled={busy}>Calculate example</button></form>
+      {signedIn ? <form className="controls" onSubmit={calculate}><label>Planned risk budget (%)<input type="number" min=".01" max="100" step=".01" required value={risk} onChange={event => setRisk(event.target.value)} /></label>
+        <button className="button primary" disabled={busy}>Calculate example</button></form> : <Link className="text-link" href="/login?next=%2Fmethodology">Sign in to calculate</Link>}
       <Load error={error} />{result && <dl className="stats-list"><div><dt>Shares</dt><dd>{result.quantity}</dd></div>
         <div><dt>Potential net profit</dt><dd>{inr(result.potential_profit)}</dd></div><div><dt>Planned net loss</dt><dd>{inr(result.planned_loss)}</dd></div>
         <div><dt>Hypothetical expectancy</dt><dd>{inr(result.expectancy)}</dd></div><div><dt>Breakeven probability</dt><dd>{pct(result.break_even_probability)}</dd></div></dl>}

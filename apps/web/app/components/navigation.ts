@@ -15,7 +15,7 @@ export function dashboardPath(mode: WorkspaceMode) {
 }
 
 export function terminalDestination(value: unknown): string | undefined {
-  if (value === "/terminal" || value === "/overview") return value;
+  if (value === "/terminal" || value === "/overview" || value === "/methodology") return value;
   if (typeof value !== "string") return undefined;
   const [empty, terminal, section, extra] = value.split("/");
   return empty === "" && terminal === "terminal" && extra === undefined && terminalSections.has(section)

@@ -37,7 +37,7 @@ export default async function Page({ params, searchParams }: {
     return <AuthForm signup={publicPage === "register"} mode={workspaceMode(query.mode)} destination={destination}
       options={await authOptions()} oauthError={typeof query.oauth_error === "string" ? query.oauth_error : undefined} />;
   }
-  if (publicPage === "methodology") return <Methodology />;
+  if (publicPage === "methodology") return <Methodology signedIn={Boolean(await readSession())} />;
   if (publicPage === "verify-email") return <VerifyEmail />;
   if (publicPage === "demo") redirect(authPath("login"));
   const entry = content[publicPage];

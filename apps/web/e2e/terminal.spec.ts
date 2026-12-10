@@ -111,6 +111,12 @@ test("strategy comparison, model validation, optimization and replay", async ({ 
   await expect(page.getByText("NO VALIDATED STRATEGY")).toBeVisible();
   await page.getByRole("button", { name: "Development", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Strategy verification" })).toBeVisible();
+  await page.getByLabel("Strategy name").fill("Opening research");
+  await page.getByRole("button", { name: "Save strategy" }).click();
+  await expect(page.getByRole("button", { name: "Load Opening research" })).toBeVisible();
+  await page.reload();
+  await page.getByRole("button", { name: "Load Opening research" }).click();
+  await expect(page.getByRole("status")).toHaveText("Loaded Opening research.");
   await page.getByRole("link", { name: "AI Predictions", exact: true }).click();
   await page.getByRole("button", { name: "Evaluate model" }).click();
   await expect(page.getByText("INSUFFICIENT PREDICTIVE EVIDENCE")).toBeVisible();
@@ -422,7 +428,7 @@ test("mandatory auth, incorrect password, responsive registration and logout his
   await expect(page.getByLabel("Password", { exact: true })).toHaveAttribute("type", "text");
   await page.getByRole("button", { name: "Hide password" }).click();
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
-  await expect(page.getByRole("alert")).toHaveText("Invalid email or password");
+  await expect(page.getByRole("main").getByRole("alert")).toHaveText("Invalid email or password");
   await page.getByLabel("Password", { exact: true }).fill(credentials.password);
   await page.getByRole("checkbox", { name: "Remember me" }).check();
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
