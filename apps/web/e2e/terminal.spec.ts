@@ -23,7 +23,7 @@ test("demo dashboard, search, chart controls, watchlist and audited trade plan",
   await capture(page, "quantengine-terminal.png");
   await page.getByRole("button", { name: "Search symbols" }).click();
   await page.getByPlaceholder("Search symbols or pages…").fill("Infosys");
-  await page.getByRole("button", { name: /INFY.*Infosys/ }).click();
+  await page.getByRole("dialog").getByRole("button", { name: /INFY.*Infosys/ }).click();
   await expect(page.getByRole("heading", { name: "Infosys" })).toBeVisible();
   await expect(page.getByText("QuantEngine deterministic synthetic dataset")).toBeVisible();
   await page.getByRole("button", { name: "60D", exact: true }).click();

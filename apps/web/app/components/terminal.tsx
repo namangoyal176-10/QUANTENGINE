@@ -77,14 +77,14 @@ export function Terminal({ page }: { page: string }) {
   const research = { symbol, mode };
   return <div className={`shell ${compact ? "compact" : ""}`}>
     {sidebar && <button className="mobile-overlay" aria-label="Close menu" onClick={() => setSidebar(false)} />}
-    <aside className={`sidebar ${sidebar ? "shown" : ""}`}>
+    <aside inert={palette} className={`sidebar ${sidebar ? "shown" : ""}`}>
       <div className="sidebar-brand"><Brand /><button className="icon-button desktop-only" aria-label={compact ? "Expand menu" : "Collapse menu"} onClick={() => setCompact(value => !value)}><PanelLeftClose size={17} /></button></div>
       <div className="workspace-status"><span className="workspace-icon"><Activity size={16} /></span><div><strong>{user.demo ? "Demo workspace" : "Research workspace"}</strong><span>{selected === "beginner" ? "Beginner" : "Professional"} mode</span></div></div>
       <nav aria-label="Workspace">{nav.map(group => <div className="nav-group" key={group.label}><span className="nav-label">{group.label}</span>
         {group.items.map(([url, label, Icon]) => <Link key={url} href={url === "overview" ? "/terminal" : `/terminal/${url}`} title={label} aria-current={url === page ? "page" : undefined} onClick={() => setSidebar(false)}><Icon size={17} /><span>{label}</span></Link>)}</div>)}</nav>
       <div className="sidebar-foot"><Link href="/methodology"><CircleHelp size={17} /><span>Methodology</span></Link><button onClick={logOut}><LogOut size={17} /><span>Sign out</span></button>{logoutError && <p className="error" role="alert">{logoutError}</p>}</div>
     </aside>
-    <div className="terminal">
+    <div className="terminal" inert={palette}>
       <header className="terminal-top"><div className="breadcrumb"><button className="icon-button mobile-only" aria-label="Open menu" onClick={() => setSidebar(true)}><Menu size={20} /></button><span>Workspace</span><span>/</span><strong>{titleOf(page)}</strong></div>
         <div className="top-actions"><button className="search-control" aria-label="Search symbols" onClick={() => setPalette(true)}><Search size={16} /><span>Search symbols</span><kbd><Command size={11} /> K</kbd></button>
         <button className="icon-button" aria-label="Notifications" aria-expanded={notice} onClick={() => setNotice(value => !value)}><Bell size={18} /></button>

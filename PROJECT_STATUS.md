@@ -23,6 +23,7 @@ The local release is a working research, education and simulation workspace. It 
 - Applied Alembic migration `0001_workspace` to local SQLite and a dedicated PostgreSQL database. The local app is serving the PostgreSQL-backed API on port 8001 through the Next.js proxy on port 3000.
 - npm and Python runtime dependency audits returned no known vulnerabilities at the time of the check.
 - Local Playwright browser runs were blocked before page execution: Chromium could not register its macOS Mach rendezvous port and Firefox aborted on launch. The in-app browser connection timed out. Browser acceptance journeys are also in the GitHub Actions workflow.
+- A live HTTP smoke test passed through the Next.js proxy into PostgreSQL for sessions, charts, the financial fixture, paper reconciliation, quiz persistence, replay, strategy comparison, predictions, optimization, exchange and mentor.
 - Docker is unavailable on this host. Compose configuration is provided for an environment with Docker.
 
 ## Pending scope and constraints

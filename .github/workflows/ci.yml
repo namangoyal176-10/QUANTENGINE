@@ -60,6 +60,7 @@ jobs:
           curl -fs http://127.0.0.1:3000/api/health
           QUANTENGINE_SCREENSHOTS="$RUNNER_TEMP/quantengine-screenshots" npm --prefix apps/web run e2e
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: quantengine-screenshots
           path: ${{ runner.temp }}/quantengine-screenshots/
