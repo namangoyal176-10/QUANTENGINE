@@ -92,7 +92,7 @@ def _daily(instrument_key, token, day, _cache_window):
             date = dt.astimezone(EXCHANGE_TZ).date()
             if not start <= date <= end:
                 raise ValueError("out-of-range candle")
-            row = Candle(str(date), float(opened), float(high), float(low), float(closed), int(volume or 0))
+            row = Candle(str(date), float(opened), float(high), float(low), float(closed), int(volume))
             row.validate()
             rows.append(row)
         rows.sort(key=lambda row: row.date)
@@ -231,9 +231,7 @@ def _intraday(instrument_key, period, token, day, _cache_window):
             key = dt.astimezone(UTC)
             if key in rows:
                 raise ValueError("provider returned duplicate intraday timestamps")
-            candle = Candle(
-                str(dt.date()), float(opened), float(high), float(low), float(closed), int(volume or 0)
-            )
+            candle = Candle(str(dt.date()), float(opened), float(high), float(low), float(closed), int(volume))
             candle.validate()
             rows[key] = {
                 "date": key.isoformat(),

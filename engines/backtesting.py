@@ -178,7 +178,7 @@ def run(rows, strategy, config, start=0, end=None, relative=None, sectors=None):
     impact = Decimal(config.execution_bps) / 10000
     cash = config.capital
     position = None
-    pending = False
+    pending = None
     trades = []
     equity = []
     peak = float(cash)
@@ -190,14 +190,14 @@ def run(rows, strategy, config, start=0, end=None, relative=None, sectors=None):
         if pending and position is None and rows[index - 1].volume:
             fill = money(Decimal(str(candle.open)) * (1 + impact))
             budget = cash * config.allocation_pct / 100
-            shares = min(int(budget // (fill * (1 + fee))), rows[index - 1].volume // 100)
+            shares = min(int(budget // (fill * (1 + fee))), rows[index - 1].volume // 100) if fill > 0 else 0
             if shares:
                 basis = money(shares * fill * (1 + fee))
                 cash -= basis
-                position = (index, fill, shares, basis)
-        pending = False
+                position = (index, fill, shares, basis, pending)
+        pending = None
         if position is not None:
-            bought, entry, shares, basis = position
+            bought, entry, shares, basis, regime = position
             stop = float(entry * (100 - config.stop_pct) / 100)
             target = float(entry * (100 + config.target_pct) / 100)
             exit = exit_price(candle, stop, target, index - bought + 1 >= config.max_hold or index == end - 1)
@@ -215,17 +215,27 @@ def run(rows, strategy, config, start=0, end=None, relative=None, sectors=None):
                         "shares": shares,
                         "pnl": proceeds - basis,
                         "reason": reason,
+                        "entry_regime": regime,
                     }
                 )
                 position = None
         if position is None and index >= max(config.lookback + 1, 32) and index + 1 < end:
-            pending = signal(
+            visible = rows[max(0, index - 249) : index + 1]
+            if signal(
                 strategy,
-                rows[max(0, index - 249) : index + 1],
+                visible,
                 config.lookback,
                 relative.get(candle.date) if relative else None,
                 sectors.get(candle.date) if sectors else None,
-            )
+            ):
+                state = technical(visible)
+                pending = (
+                    "Low liquidity"
+                    if state["liquidity_regime"] == "Low"
+                    else "High volatility"
+                    if state["volatility_regime"] == "High"
+                    else state["regime"]
+                )
         value = float(cash) + (position[2] * candle.close if position else 0)
         peak = max(peak, value)
         drawdown = 1 - value / peak
@@ -244,8 +254,16 @@ def run(rows, strategy, config, start=0, end=None, relative=None, sectors=None):
         prior = monthly.get(month, {"start": baseline})
         monthly[month] = {"start": prior["start"], "end": point["value"]}
         baseline = point["value"]
+    groups = {}
+    for trade in trades:
+        groups.setdefault(trade["entry_regime"], []).append(float(trade["pnl"]))
+    by_regime = {
+        name: {"trades": len(values), "net_pnl": sum(values), "expectancy": mean(values)}
+        for name, values in groups.items()
+    }
     return {
         "strategy": strategy,
+        "by_regime": by_regime,
         "name": STRATEGIES[strategy],
         "rule": strategy_details(strategy, config),
         "trade_count": len(profits),
@@ -278,7 +296,22 @@ def compare(rows, strategies, config, data_kind, relative=None, sectors=None):
             relative=relative,
             sectors=sectors,
         )
+        alternative_stop = config.stop_pct + 1 if config.stop_pct < 20 else config.stop_pct - 1
+        alternative = run(
+            rows,
+            strategy,
+            config.model_copy(update={"stop_pct": alternative_stop}),
+            start=split,
+            relative=relative,
+            sectors=sectors,
+        )
         issues = []
+        if (
+            holdout["expectancy"] is not None
+            and alternative["expectancy"] is not None
+            and (holdout["expectancy"] > 0) != (alternative["expectancy"] > 0)
+        ):
+            issues.append("Holdout expectancy changes sign under the neighboring stop assumption")
         if strategy == "sector_rotation" and not sectors:
             issues.append("Matched equity, sector index and Nifty 50 history is required")
         if strategy == "relative" and not relative:
@@ -297,6 +330,11 @@ def compare(rows, strategies, config, data_kind, relative=None, sectors=None):
                 "development": development,
                 "holdout": holdout,
                 "double_fee_expectancy": sensitivity["expectancy"],
+                "parameter_sensitivity": {
+                    "stop_pct": alternative_stop,
+                    "net_return": alternative["net_return"],
+                    "expectancy": alternative["expectancy"],
+                },
                 "evidence_issues": issues,
             }
         )

@@ -64,6 +64,17 @@ def markets(request: Request, mode: Mode = "synthetic"):
 def market_universe(feed, *, extra=False, symbol_filter=""):
     mode = feed.mode
     symbols = [symbol for symbol in feed.symbols() if not symbol_filter or symbol_filter in symbol]
+    if mode == "upstox" and symbol_filter and not symbols:
+        try:
+            symbols = [feed.metadata(symbol_filter)["symbol"]]
+        except HTTPException:
+            pass
+    benchmark = ()
+    if extra and symbols:
+        try:
+            benchmark, _ = feed.fetch("NIFTY50")
+        except HTTPException:
+            pass
 
     def fetch(symbol):
         try:
@@ -84,7 +95,8 @@ def market_universe(feed, *, extra=False, symbol_filter=""):
             item.update(
                 {
                     "liquidity": stats.get("liquidity_proxy"),
-                    "relative": benchmark_returns(rows, feed).get(rows[-1].date),
+                    "relative": relative_returns(rows, benchmark).get(rows[-1].date),
+                    "breakdown": stats["support"] is not None and rows[-1].close < stats["support"],
                     "reversal": (prior, trend) if prior != trend else None,
                 }
             )
@@ -278,6 +290,8 @@ def pretrade(data: PreTrade, request: Request):
         "Trade-specific target, stop and expiry probabilities have not been independently validated",
         "No strategy has passed independent forward validation",
     ]
+    if report["data"]["freshness"] == "stale":
+        reasons.append("Historical observations are stale and cannot support a current trade hypothesis")
     if data.mode == "synthetic":
         reasons.append("Synthetic candle history is for demonstration")
     else:
@@ -479,6 +493,7 @@ def scanner(
         "momentum",
         "unusual-volume",
         "downtrend",
+        "exit",
         "high-volatility",
         "reversal",
         "relative-strength",
@@ -517,6 +532,8 @@ def scanner(
             reasons["momentum"] = "Positive daily return in the bullish trend regime"
         if item["regime"] == "Bearish" and item["change"] < 0:
             reasons["downtrend"] = "Negative daily return in the bearish trend regime"
+        if item["breakdown"]:
+            reasons["exit"] = "Close fell below the prior 20-session low; review hypothetical long invalidation"
         if (item["relative_volume"] or 0) >= 1.5:
             reasons["unusual-volume"] = "Latest volume is at least 1.5 times its prior 20-session average"
         if (item["volatility"] or 0) >= 0.35:

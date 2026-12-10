@@ -181,11 +181,11 @@ export function Planner({ symbol, setSymbol, mode, pretrade = false }: ResearchP
   </>;
 }
 
-type Runs = { rule: Rule; name: string; strategy: string; trade_count: number; net_return: number | null; max_drawdown: number;
+type Runs = { by_regime: Record<string, { trades: number; net_pnl: number; expectancy: number }>; rule: Rule; name: string; strategy: string; trade_count: number; net_return: number | null; max_drawdown: number;
   expectancy: number | null; cagr: number | null; sortino: number | null; benchmark_return: number | null; sharpe: number | null; win_rate: number | null;
   profit_factor: number | null; equity: Curve["points"]; trades: { entry: string; entry_date: string; exit_date: string; pnl: string; shares: number; reason: string }[] };
 type Exhibition = { data: DataSource; outcome: string; assumptions: string[];
-  reports: { development: Runs; holdout: Runs; evidence_issues: string[]; double_fee_expectancy: number | null }[] };
+  reports: { development: Runs; holdout: Runs; evidence_issues: string[]; double_fee_expectancy: number | null; parameter_sensitivity: { stop_pct: number; net_return: number | null; expectancy: number | null } }[] };
 
 
 export function StrategyLab({ symbol, setSymbol, mode }: ResearchProps) {
@@ -229,7 +229,8 @@ export function StrategyLab({ symbol, setSymbol, mode }: ResearchProps) {
       <p>{item.holdout.rule.entry}. {item.holdout.rule.exit}</p>
       <p className="muted">{item.holdout.rule.regime} · {item.holdout.rule.risk} risk · {item.holdout.rule.max_hold} sessions max · Stop {item.holdout.rule.stop_pct}% · Target {item.holdout.rule.target_pct}%</p>
       <p className="muted">{item.holdout.rule.limitations}</p>
-      {item[selection].trades.at(-1) && <p>Last simulated entry was {inr(item[selection].trades.at(-1)?.entry)}.</p>}<ul className="reason-list">{item.evidence_issues.map(issue => <li key={issue}>{issue}</li>)}</ul><p className="muted">Expectancy at double fees {inr(item.double_fee_expectancy)}</p>
+      {item[selection].trades.at(-1) && <p>Last simulated entry was {inr(item[selection].trades.at(-1)?.entry)}.</p>}<ul className="reason-list">{item.evidence_issues.map(issue => <li key={issue}>{issue}</li>)}</ul><p className="muted">Expectancy at double fees {inr(item.double_fee_expectancy)} · At a {item.parameter_sensitivity.stop_pct}% stop {inr(item.parameter_sensitivity.expectancy)}</p>
+      <dl className="stats-list">{Object.entries(item[selection].by_regime).map(([regime, values]) => <div key={regime}><dt>{regime}</dt><dd>{values.trades} trades · {inr(values.net_pnl)} net P&amp;L</dd></div>)}</dl>
         <div className="table-scroll"><table><thead><tr>{["Entry date","Exit date","Shares","P&L","Exit reason"].map(text => <th key={text}>{text}</th>)}</tr></thead><tbody>{item[selection].trades.slice(-15).reverse().map(trade => <tr key={trade.entry_date}><td>{trade.entry_date}</td><td>{trade.exit_date}</td><td>{trade.shares}</td><td>{inr(trade.pnl)}</td><td>{trade.reason}</td></tr>)}</tbody></table></div></details>)}
       <ul className="reason-list">{result.assumptions.map(value => <li key={value}>{value}</li>)}</ul></section></div>}
   </>;

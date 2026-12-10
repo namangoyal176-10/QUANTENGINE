@@ -181,7 +181,7 @@ export function Market({ symbol, setSymbol, mode, beginner, switchToDemo }: { sy
 
 type Scan = { candidates: (Quote & { reasons: string[]; liquidity: number | null; horizon_risk: number | null })[]; unavailable: Universe["unavailable"]; validation: string };
 const conditions = { all: "All equities", breakout: "Breakout", momentum: "Momentum", "unusual-volume": "Unusual volume",
-  downtrend: "Downtrend", "high-volatility": "High volatility", reversal: "Trend reversal",
+  downtrend: "Downtrend", exit: "Potential long invalidation", "high-volatility": "High volatility", reversal: "Trend reversal",
   "relative-strength": "Relative strength", validated: "Validated strategies" };
 export function Scanner({ mode, openMarket }: { mode: string; openMarket: (symbol: string) => void }) {
   const [condition, setCondition] = useState("all");
@@ -198,7 +198,7 @@ export function Scanner({ mode, openMarket }: { mode: string; openMarket: (symbo
   const scan = useQuery({ queryKey: ["scan", mode, condition, sector, order, horizon, regime, liquidity, risk, matched],
     queryFn: () => api<Scan>(`/scanner?${new URLSearchParams({ mode, condition, sector, order_by: order, horizon, regime, min_liquidity: liquidity, max_risk: risk, company: matched })}`) });
   const candidates = scan.data?.candidates.filter(item => !watchedOnly || watch.data?.includes(item.symbol)) ?? [];
-  return <><PageHeading title="Opportunity scanner" subtitle="Filter observed price, trend and volume conditions across the research universe." />
+  return <><PageHeading title="Opportunity scanner" subtitle={mode === "upstox" ? "Scan the demo symbol universe and your watchlist using private provider data, or enter an exact catalogue symbol." : "Filter observed price, trend and volume conditions across available price histories."} />
     <div className="panel controls">
       <label>Company symbol<input value={company} maxLength={20} onChange={event => setCompany(event.target.value)} /></label>
       <label>Condition<select value={condition} onChange={event => setCondition(event.target.value)}>{Object.entries(conditions).map(([key,label]) => <option value={key} key={key}>{label}</option>)}</select></label>
