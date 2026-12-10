@@ -2,17 +2,17 @@
 
 import os
 
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
-from quantengine import auth, forecasts, live_dashboard, market_workspace, paper, research, workspace
+from quantengine import auth, forecasts, live_dashboard, market_workspace, oauth, paper, research, workspace
 from quantengine.db import engine
 
 
 def create_app(database=engine):
-    app = FastAPI(title="QuantEngine AI", version="0.1.0")
+    app = FastAPI(title="QuantEngine AI", version="0.1.0", openapi_url=None)
     app.state.engine = database
     origins = {
         origin.strip()
@@ -43,12 +43,9 @@ def create_app(database=engine):
         return {"status": "ok", "database": database.dialect.name, "paper": "synthetic"}
 
     app.include_router(auth.router)
-    app.include_router(research.router)
-    app.include_router(market_workspace.router)
-    app.include_router(live_dashboard.router)
-    app.include_router(forecasts.router)
-    app.include_router(workspace.router)
-    app.include_router(paper.router)
+    app.include_router(oauth.router)
+    for protected in (research, market_workspace, live_dashboard, forecasts, workspace, paper):
+        app.include_router(protected.router, dependencies=[Depends(auth.require_account)])
     return app
 
 

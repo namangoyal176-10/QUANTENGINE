@@ -11,14 +11,23 @@ async function capture(page: Page, name: string) {
   }
 }
 
-async function demo(page: Page) {
-  await page.goto("/");
-  await expect(page.getByRole("img", { name: "Daily candlestick and volume chart" })).toBeVisible();
-  await page.getByRole("button", { name: "Explore demo" }).click();
-  await expect(page.getByRole("heading", { name: "Welcome, Demo analyst" })).toBeVisible();
+async function createWorkspace(page: Page, mode: "beginner" | "professional" = "professional", credentials = {
+  email: `workspace-${randomUUID()}@example.com`, password: "Browser-test-workspace!42",
+}, name = "Test analyst") {
+  await page.goto("/register");
+  await page.getByLabel("Full name").fill(name);
+  await page.getByLabel("Email address", { exact: true }).fill(credentials.email);
+  await page.getByLabel("Password", { exact: true }).fill(credentials.password);
+  await page.getByLabel("Confirm password", { exact: true }).fill(credentials.password);
+  await page.getByRole("checkbox", { name: "I accept the terms and privacy policy" }).check();
+  await page.getByRole("button", { name: "Create account" }).click();
+  await expect(page.getByRole("heading", { name: "Choose your workspace" })).toBeVisible();
+  await page.getByRole("button", { name: new RegExp(`Choose ${mode} Mode`, "i") }).click();
+  await expect(page).toHaveURL(new RegExp(`/terminal/${mode}$`));
+  await expect(page.getByRole("heading", { name: `Welcome, ${name}` })).toBeVisible();
 }
 
-test("demo dashboard, search, chart controls, watchlist and audited trade plan", async ({ page }) => {
+test("synthetic dashboard, search, chart controls, watchlist and audited trade plan", async ({ page }) => {
   const errors: string[] = [];
   page.on("pageerror", error => errors.push(error.message));
   page.on("console", message => {
@@ -27,7 +36,7 @@ test("demo dashboard, search, chart controls, watchlist and audited trade plan",
   page.on("response", response => {
     if (response.status() >= 500) errors.push(`${response.status()} ${response.url()}`);
   });
-  await demo(page);
+  await createWorkspace(page);
   await expect(page.getByText("₹1,00,000.00").first()).toBeVisible();
   await capture(page, "quantengine-terminal.png");
   await page.getByRole("button", { name: "Search symbols" }).click();
@@ -60,12 +69,7 @@ test("demo dashboard, search, chart controls, watchlist and audited trade plan",
 test("persistent account settings, quiz progress and isolated paper wallet", async ({ page, browser }) => {
   const email = `test-${randomUUID()}@example.com`;
   const password = "Example-correct-1842!";
-  await page.goto("/register");
-  await page.getByLabel("Email", { exact: true }).fill(email);
-  await page.getByLabel("Password", { exact: true }).fill(password);
-  await page.getByRole("button", { name: "Create account" }).click();
-  await expect(page).toHaveURL(/\/terminal$/);
-  await expect(page.getByRole("heading", { name: /Welcome,/ })).toBeVisible();
+  await createWorkspace(page, "beginner", { email, password });
   await page.getByRole("link", { name: "Settings", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Set up your workspace" })).toBeVisible();
   await page.getByLabel("Display name").fill("Anika");
@@ -83,7 +87,7 @@ test("persistent account settings, quiz progress and isolated paper wallet", asy
   await page.getByRole("button", { name: "Submit paper order" }).click();
   await expect(page.getByRole("status")).toContainText("Filled 2 RELIANCE");
   const other = await browser.newPage();
-  await demo(other);
+  await createWorkspace(other);
   await other.getByRole("link", { name: "Paper trading", exact: true }).click();
   await expect(other.getByText("Your virtual portfolio is empty.")).toBeVisible();
   await other.close();
@@ -92,16 +96,15 @@ test("persistent account settings, quiz progress and isolated paper wallet", asy
   await expect(page.getByText("Your virtual portfolio is empty.")).toBeVisible();
   await expect(page.getByText("Cash ledger reconciled")).toBeVisible();
   await page.getByRole("button", { name: "Sign out" }).click();
-  await expect(page).toHaveURL(/\/$/);
-  await page.getByRole("link", { name: "Sign in" }).click();
-  await page.getByLabel("Email", { exact: true }).fill(email);
+  await expect(page).toHaveURL(/\/login$/);
+  await page.getByLabel("Email address", { exact: true }).fill(email);
   await page.getByLabel("Password", { exact: true }).fill(password);
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page.getByRole("heading", { name: "Welcome, Anika" })).toBeVisible();
 });
 
 test("strategy comparison, model validation, optimization and replay", async ({ page }) => {
-  await demo(page);
+  await createWorkspace(page);
   await page.getByRole("link", { name: "Trading Strategies", exact: true }).click();
   await page.getByRole("button", { name: "Run backtests" }).click();
   await expect(page.getByRole("img", { name: "Strategy equity curves" })).toBeVisible();
@@ -136,15 +139,16 @@ test("strategy comparison, model validation, optimization and replay", async ({ 
 });
 
 test("responsive landing, mobile controls and synthetic exchange", async ({ page }) => {
-  await page.goto("/");
+  await createWorkspace(page);
+  await page.goto("/overview");
   await expect(page.getByRole("img", { name: "Daily candlestick and volume chart" })).toBeVisible();
   await capture(page, "quantengine-landing.png");
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
   await capture(page, "quantengine-mobile.png");
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
-  await page.getByRole("button", { name: "Explore demo" }).click();
-  await expect(page.getByRole("heading", { name: "Welcome, Demo analyst" })).toBeVisible();
+  await page.getByRole("link", { name: "Open workspace" }).click();
+  await expect(page.getByRole("heading", { name: "Welcome, Test analyst" })).toBeVisible();
   await page.getByRole("button", { name: "Open menu" }).click();
   await page.getByRole("link", { name: "Synthetic exchange" }).click();
   await page.getByRole("button", { name: "Load example book" }).click();
@@ -156,9 +160,9 @@ test("responsive landing, mobile controls and synthetic exchange", async ({ page
 
 
 test("feature deep links, practice confirmation and conditional order lifecycle", async ({ page }) => {
-  await page.goto("/");
+  await createWorkspace(page);
+  await page.goto("/overview");
   await page.getByRole("link", { name: /Pre-trade intelligence/ }).click();
-  await page.getByRole("button", { name: "Explore demo" }).click();
   await expect(page.getByRole("heading", { name: "Analyze before trading" })).toBeVisible();
   await page.getByRole("button", { name: "Use latest research close" }).click();
   await expect(page.getByLabel("Entry price (₹)")).not.toHaveValue("500");
@@ -192,7 +196,7 @@ test("all sidebar routes mount a workspace page", async ({ page }) => {
   page.on("response", response => {
     if (response.status() >= 500) errors.push(`${response.status()} ${response.url()}`);
   });
-  await demo(page);
+  await createWorkspace(page);
   const nav = page.getByRole("navigation", { name: "Workspace" });
   const links = await nav.getByRole("link").evaluateAll(items => items.map(item => ({
     title: item.textContent?.trim() ?? "", path: item.getAttribute("href")
@@ -209,11 +213,7 @@ test("all sidebar routes mount a workspace page", async ({ page }) => {
 
 test("historical configuration, private CSV import and methodology calculation", async ({ page }) => {
   const email = `csv-${Date.now()}@example.com`;
-  await page.goto("/register");
-  await page.getByLabel("Email", { exact: true }).fill(email);
-  await page.getByLabel("Password", { exact: true }).fill("local-e2e-safe-passphrase!");
-  await page.getByRole("button", { name: "Create account" }).click();
-  await expect(page).toHaveURL(/\/terminal$/);
+  await createWorkspace(page, "beginner", { email, password: "local-e2e-safe-passphrase!" });
   await page.getByRole("link", { name: "Market Analysis" }).click();
   await page.getByLabel("Research data").selectOption("historical");
   await expect(page.getByRole("heading", { name: "Market data unavailable" })).toBeVisible();
@@ -257,14 +257,7 @@ test("beginner onboarding, learning and trading state survive switching and sign
   });
   const email = `mode-${randomUUID()}@example.com`;
   const password = "Local-test-mode-passphrase!";
-  await page.goto("/");
-  await page.getByRole("button", { name: "Start Learning" }).click();
-  await expect(page).toHaveURL(/\/register\?/);
-  await expect(page.getByText("Beginner dashboard", { exact: true })).toBeVisible();
-  await page.getByLabel("Email", { exact: true }).fill(email);
-  await page.getByLabel("Password", { exact: true }).fill(password);
-  await page.getByRole("button", { name: "Create account" }).click();
-  await expect(page).toHaveURL(/\/terminal\/beginner$/);
+  await createWorkspace(page, "beginner", { email, password });
   await expect(page.getByRole("heading", { name: "Your learning roadmap" })).toBeVisible();
   await page.getByRole("link", { name: "Continue learning" }).click();
   await page.getByRole("radio", { name: "Buy limit order" }).check();
@@ -305,8 +298,7 @@ test("beginner onboarding, learning and trading state survive switching and sign
   await expect(page.getByText("1 of 8 passed")).toBeVisible();
   await expect(page.getByRole("combobox", { name: "Workspace mode", exact: true })).toHaveValue("beginner");
   await page.getByRole("button", { name: "Sign out" }).click();
-  await page.getByRole("link", { name: "Sign in", exact: true }).click();
-  await page.getByLabel("Email", { exact: true }).fill(email);
+  await page.getByLabel("Email address", { exact: true }).fill(email);
   await page.getByLabel("Password", { exact: true }).fill(password);
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Your learning roadmap" })).toBeVisible();
@@ -315,15 +307,16 @@ test("beginner onboarding, learning and trading state survive switching and sign
   expect(errors).toEqual([]);
 });
 
-test("both guest mode cards, functional landing links and responsive switcher", async ({ page }) => {
-  await page.goto("/");
-  await page.getByRole("button", { name: "Try Beginner Demo" }).click();
+test("both signed-in mode cards, functional overview links and responsive switcher", async ({ page }) => {
+  await createWorkspace(page, "professional");
+  await page.goto("/overview");
+  await page.getByRole("button", { name: "Start Learning" }).click();
   await expect(page).toHaveURL(/\/terminal\/beginner$/);
   await expect(page.getByRole("heading", { name: "Your learning roadmap" })).toBeVisible();
   await expect(page.getByRole("img", { name: "Nifty 50 beginner price chart" })).toBeVisible();
   await capture(page, "quantengine-beginner-dashboard.png");
-  await page.goto("/");
-  await page.getByRole("button", { name: "Try Professional Demo" }).click();
+  await page.goto("/overview");
+  await page.getByRole("button", { name: "Open Trading Terminal" }).click();
   await expect(page).toHaveURL(/\/terminal\/professional$/);
   await expect(page.getByText("Professional dashboard", { exact: true })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Nifty 50 chart" })).toBeVisible();
@@ -336,14 +329,13 @@ test("both guest mode cards, functional landing links and responsive switcher", 
     ["/terminal/paper", "Paper trading"], ["/terminal/prediction", "Model evaluation"],
     ["/about", "About QuantEngine AI"], ["/methodology", "Research methodology"],
     ["/privacy", "Privacy information"], ["/risk", "Risk disclosures"],
-    ["/login", "Sign in"], ["/register", "Create your workspace"],
   ];
   for (const [href, title] of cases) {
-    await page.goto("/");
+    await page.goto("/overview");
     await page.locator(`a[href="${href}"]`).first().click();
     await expect(page.getByRole("heading", { name: title, exact: true })).toBeVisible();
   }
-  await page.goto("/");
+  await page.goto("/overview");
   await page.getByRole("link", { name: "Platform", exact: true }).click();
   await expect(page).toHaveURL(/#features$/);
   await page.getByRole("link", { name: "Explore the platform", exact: true }).click();
@@ -361,21 +353,12 @@ test("both guest mode cards, functional landing links and responsive switcher", 
 test("sign-in from a protected feature returns to that feature and preserves professional selection", async ({ page }) => {
   const email = `return-${randomUUID()}@example.com`;
   const password = "Local-return-test-passphrase!";
-  await page.goto("/");
-  await page.getByRole("button", { name: "Open Trading Terminal" }).click();
-  await expect(page).toHaveURL(/\/register\?/);
-  await expect(page.getByText("Professional dashboard", { exact: true })).toBeVisible();
-  await page.getByLabel("Email", { exact: true }).fill(email);
-  await page.getByLabel("Password", { exact: true }).fill(password);
-  await page.getByRole("button", { name: "Create account" }).click();
-  await expect(page).toHaveURL(/\/terminal\/professional$/);
-  await expect(page.getByText("Professional dashboard", { exact: true })).toBeVisible();
+  await createWorkspace(page, "professional", { email, password });
   await page.getByRole("button", { name: "Sign out" }).click();
-  await expect(page).toHaveURL(/\/$/);
-  await page.getByRole("link", { name: /Model evaluation/ }).click();
-  await page.getByRole("link", { name: "Sign in", exact: true }).click();
+  await expect(page).toHaveURL(/\/login$/);
+  await page.goto("/terminal/prediction");
   await expect(page).toHaveURL(/next=%2Fterminal%2Fprediction/);
-  await page.getByLabel("Email", { exact: true }).fill(email);
+  await page.getByLabel("Email address", { exact: true }).fill(email);
   await page.getByLabel("Password", { exact: true }).fill(password);
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(page).toHaveURL(/\/terminal\/prediction$/);
@@ -384,7 +367,7 @@ test("sign-in from a protected feature returns to that feature and preserves pro
 });
 
 test("shared Live Market workspace keeps demos separate from private provider data", async ({ page }) => {
-  await demo(page);
+  await createWorkspace(page);
   await page.getByRole("link", { name: "Live Market", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Live Market" })).toBeVisible();
   await expect(page.getByText("Demo Data", { exact: true })).toBeVisible();
@@ -399,4 +382,51 @@ test("shared Live Market workspace keeps demos separate from private provider da
   await page.getByRole("link", { name: "Live Market", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Daily market outlook" })).toBeVisible();
   await expect(page.getByText("Demo Data", { exact: true })).toBeVisible();
+});
+
+
+test("mandatory auth, incorrect password, responsive registration and logout history", async ({ page }) => {
+  await page.goto("/");
+  await expect(page).toHaveURL(/\/login$/);
+  await expect(page.getByRole("heading", { name: "Sign in", exact: true })).toBeVisible();
+  await expect(page.getByText(/Continue with (Google|GitHub)/)).toHaveCount(0);
+  await capture(page, "quantengine-login.png");
+  expect((await page.request.get("/api/markets")).status()).toBe(401);
+  expect((await page.request.post("/api/auth/demo", { headers: { "X-Quantengine-Request": "1" } })).status()).toBe(410);
+  await page.goto("/terminal/paper");
+  await expect(page).toHaveURL(/\/login\?next=%2Fterminal%2Fpaper$/);
+  await page.goto("/overview");
+  await expect(page).toHaveURL(/\/login\?next=%2Foverview$/);
+  await page.goto("/register");
+  await expect(page.getByLabel("Full name")).toBeVisible();
+  await capture(page, "quantengine-registration.png");
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+  const credentials = { email: `private-${randomUUID()}@example.com`, password: "Private-paper-browser-524!" };
+  await createWorkspace(page, "beginner", credentials, "Private analyst");
+  await page.goto("/");
+  await expect(page).toHaveURL(/\/terminal\/beginner$/);
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Welcome, Private analyst" })).toBeVisible();
+  await page.getByLabel("Profile menu", { exact: true }).click();
+  await expect(page.getByText(credentials.email)).toBeVisible();
+  await expect(page.getByRole("link", { name: "Change password" })).toBeVisible();
+  await page.getByRole("button", { name: "Log out", exact: true }).click();
+  await expect(page).toHaveURL(/\/login$/);
+  await page.goBack();
+  await expect(page.getByRole("heading", { name: "Sign in", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Welcome, Private analyst" })).toHaveCount(0);
+  await page.getByLabel("Email address", { exact: true }).fill(credentials.email);
+  await page.getByLabel("Password", { exact: true }).fill("Wrong password!");
+  await page.getByRole("button", { name: "Show password" }).click();
+  await expect(page.getByLabel("Password", { exact: true })).toHaveAttribute("type", "text");
+  await page.getByRole("button", { name: "Hide password" }).click();
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(page.getByRole("alert")).toHaveText("Invalid email or password");
+  await page.getByLabel("Password", { exact: true }).fill(credentials.password);
+  await page.getByRole("checkbox", { name: "Remember me" }).check();
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(page).toHaveURL(/\/terminal\/beginner$/);
+  expect((await page.context().cookies()).find(cookie => cookie.name === "qe_session")?.expires).toBeGreaterThan(0);
+  expect((await page.request.get("/api/paper")).status()).toBe(200);
 });

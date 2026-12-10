@@ -10,29 +10,6 @@ import { MarketChart } from "./chart";
 import { Brand } from "./brand";
 import { authPath, dashboardPath, type WorkspaceMode } from "./navigation";
 
-export function DemoButton({ label = "Explore demo", destination = "/terminal", mode, secondary = false }: { label?: string; destination?: string; mode?: WorkspaceMode; secondary?: boolean }) {
-  const router = useRouter();
-  const client = useQueryClient();
-  const [status, setStatus] = useState("");
-  const [busy, setBusy] = useState(false);
-  async function open() {
-    setStatus(""); setBusy(true);
-    try {
-      const session = await api<Session>("/auth/demo", "POST", mode ? { mode } : undefined);
-      window.sessionStorage.setItem("qe_research_mode", "synthetic");
-      window.sessionStorage.setItem("qe_selected_symbol", "RELIANCE");
-      client.clear();
-      client.setQueryData(["session"], session);
-      router.push(destination);
-    } catch (error) {
-      if (error instanceof ApiError && error.status === 409) router.push(destination);
-      else setStatus(error instanceof Error ? error.message : "Demo could not open");
-    } finally { setBusy(false); }
-  }
-  return <div><button className={`button ${secondary ? "secondary" : "primary"}`} disabled={busy} aria-busy={busy} onClick={open}>{busy ? "Opening…" : label}<ArrowRight size={17} /></button>
-    {status && <p role="alert" className="error">{status}</p>}</div>;
-}
-
 function ModeCard({ mode }: { mode: WorkspaceMode }) {
   const router = useRouter();
   const client = useQueryClient();
@@ -51,7 +28,7 @@ function ModeCard({ mode }: { mode: WorkspaceMode }) {
       client.setQueryData(["session"], session);
       router.push(destination);
     } catch (failure) {
-      if (failure instanceof ApiError && failure.status === 401) router.push(authPath("register", destination, mode));
+      if (failure instanceof ApiError && failure.status === 401) router.push(authPath("login", destination, mode));
       else setError(failure instanceof Error ? failure.message : "Unable to open the workspace.");
     } finally {
       setBusy(false);
@@ -67,10 +44,7 @@ function ModeCard({ mode }: { mode: WorkspaceMode }) {
         : "Open quantitative research, model validation, portfolio analytics and strategy backtesting."}</span>
       <span className="button primary">{busy ? "Opening workspace…" : action}<ArrowRight size={17} /></span>
     </button>
-    <div className="mode-card-guest">
-      <DemoButton secondary mode={mode} destination={destination} label={beginner ? "Try Beginner Demo" : "Try Professional Demo"} />
-      {error && <p className="error" role="alert">{error}</p>}
-    </div>
+    {error && <p className="error inset" role="alert">{error}</p>}
   </article>;
 }
 
@@ -90,13 +64,13 @@ export function Landing() {
   return <main>
     <header className="public-header"><div className="public-nav"><Brand />
       <nav aria-label="Main"><a href="#features">Platform</a><Link href="/methodology">Methodology</Link></nav>
-      <div className="nav-actions"><Link className="text-link" href="/login">Sign in</Link><Link className="button secondary" href="/register">Create account</Link></div>
+      <div className="nav-actions"><Link className="button secondary" href="/terminal">Open dashboard</Link></div>
     </div></header>
     <section className="hero">
       <div className="hero-copy"><div className="eyebrow"><span className="status-dot" /> Quantitative market research</div>
         <h1>Understand the market <em>before you enter it.</em></h1>
         <p>Research Indian equities, verify trading strategies and practice decisions in a single quantitative workspace.</p>
-        <div className="hero-actions"><DemoButton /><a className="button quiet" href="#features">Explore the platform <ArrowDownRight size={17} /></a></div>
+        <div className="hero-actions"><Link className="button primary" href="/terminal">Open workspace <ArrowRight size={17} /></Link><a className="button quiet" href="#features">Explore the platform <ArrowDownRight size={17} /></a></div>
         <div className="hero-note"><ShieldCheck size={15} /> Education, research and simulated execution</div>
       </div>
       <div className="hero-visual panel">

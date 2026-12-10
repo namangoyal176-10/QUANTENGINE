@@ -2,7 +2,7 @@
 
 import { useEffect, useState, type FormEvent } from "react";
 import Link from "next/link";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Calculator, ChevronDown, FlaskConical, ShieldCheck } from "lucide-react";
 import { api, inr, number, pct, type DataSource, type Stock } from "./api";
 import { MarketChart, type Curve } from "./chart";
@@ -200,8 +200,17 @@ type Exhibition = { data: DataSource; outcome: string; assumptions: string[];
   reports: { development: Runs; holdout: Runs; evidence_issues: string[]; double_fee_expectancy: number | null; parameter_sensitivity: { stop_pct: number; net_return: number | null; expectancy: number | null } }[] };
 
 
-export function StrategyLab({ symbol, setSymbol, mode, beginner = false }: ResearchProps & { beginner?: boolean }) {
+type StrategyConfig = { fee_bps: number; execution_bps: number; capital: string; lookback: number; stop_pct: number; target_pct: number; max_hold: number };
+type SavedPreset = { id: string; name: string; symbol: string; mode: string; strategies: string[]; config: StrategyConfig };
+
+export function StrategyLab({ symbol, setSymbol, mode, setMode, beginner = false }: ResearchProps & { setMode: (mode: string) => void; beginner?: boolean }) {
   const catalogue = useQuery({ queryKey: ["strategies"], queryFn: () => api<Record<string, Rule>>("/strategies") });
+  const client = useQueryClient();
+  const presets = useQuery({ queryKey: ["saved-strategies"], queryFn: () => api<SavedPreset[]>("/saved-strategies") });
+  const [presetName, setPresetName] = useState("");
+  const [presetBusy, setPresetBusy] = useState(false);
+  const [presetMessage, setPresetMessage] = useState("");
+  const [presetError, setPresetError] = useState<Error | null>(null);
   const [picked, setPicked] = useState(["breakout", "ema", "reversion"]);
   const [fee, setFee] = useState("10");
   const [impact, setImpact] = useState("5");
@@ -214,12 +223,32 @@ export function StrategyLab({ symbol, setSymbol, mode, beginner = false }: Resea
   const [result, setResult] = useState<Exhibition>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<Error | null>(null);
+  function parameters() {
+    return { symbol, mode, strategies: picked, config: { fee_bps: Number(fee), execution_bps: Number(impact),
+      capital, lookback: Number(lookback), stop_pct: Number(stop), target_pct: Number(target), max_hold: Number(holding) } };
+  }
   async function run(event: FormEvent) {
     event.preventDefault(); setError(null); setBusy(true); setResult(undefined);
-    try { setResult(await api<Exhibition>("/backtests", "POST", { symbol, mode, strategies: picked,
-      config: { fee_bps: Number(fee), execution_bps: Number(impact), capital, lookback: Number(lookback),
-        stop_pct: Number(stop), target_pct: Number(target), max_hold: Number(holding) } })); }
+    try { setResult(await api<Exhibition>("/backtests", "POST", parameters())); }
     catch (error) { setError(error as Error); } finally { setBusy(false); }
+  }
+  async function changePreset(id?: string) {
+    setPresetBusy(true); setPresetMessage(""); setPresetError(null);
+    try {
+      if (id) await api(`/saved-strategies/${id}`, "DELETE");
+      else {
+        await api("/saved-strategies", "POST", { ...parameters(), name: presetName.trim() });
+        setPresetName(""); setPresetMessage("Strategy saved.");
+      }
+      await client.invalidateQueries({ queryKey: ["saved-strategies"] });
+    } catch (failure) { setPresetError(failure as Error); }
+    finally { setPresetBusy(false); }
+  }
+  function loadPreset(item: SavedPreset) {
+    setSymbol(item.symbol); setMode(item.mode); setPicked(item.strategies);
+    setCapital(item.config.capital); setFee(String(item.config.fee_bps)); setImpact(String(item.config.execution_bps));
+    setLookback(String(item.config.lookback)); setStop(String(item.config.stop_pct)); setTarget(String(item.config.target_pct));
+    setHolding(String(item.config.max_hold)); setResult(undefined); setPresetMessage(`Loaded ${item.name}.`);
   }
   return <><PageHeading title="Strategy lab" subtitle="Compare strategy rules under identical costs and execution assumptions." />
     {beginner && <section className="panel inset study-card top-gap"><h2>What a backtest can tell you</h2><p className="muted">A backtest applies a rule to past prices. The holdout is a later period used to check how that rule performed after fees. A good result in one period can still fail later.</p><Link className="text-link" href="/terminal/academy?lesson=strategies">Review the strategy lesson</Link></section>}
@@ -233,6 +262,16 @@ export function StrategyLab({ symbol, setSymbol, mode, beginner = false }: Resea
       <label>Max holding sessions<input type="number" min="1" max="60" required value={holding} onChange={event => setHolding(event.target.value)} /></label>
     </div><Load pending={catalogue.isPending} error={catalogue.error} /><div className="choice-row">{Object.entries(catalogue.data ?? {}).map(([id, rule]) => <label className="checkbox choice" key={id}><input type="checkbox" checked={picked.includes(id)} onChange={event => setPicked(old => event.target.checked ? [...old, id] : old.filter(value => value !== id))} />{rule.name}</label>)}</div>
     <div><button type="submit" disabled={busy || !picked.length} className="button primary"><FlaskConical size={17} />{busy ? "Running…" : "Run backtests"}</button></div><Load pending={busy} error={error} /></form>
+    <section className="panel inset stack top-gap"><h2>Saved strategies</h2>
+      <div className="choice-row"><label>Strategy name<input value={presetName} maxLength={80} onChange={event => setPresetName(event.target.value)} /></label>
+        <button className="button secondary" type="button" disabled={presetBusy || !picked.length || !presetName.trim()} onClick={() => void changePreset()}>Save strategy</button></div>
+      <Load pending={presets.isPending} error={presetError ?? presets.error} />
+      {presetMessage && <p role="status" className="positive">{presetMessage}</p>}
+      {!!presets.data?.length && <ul className="stack">{presets.data.map(item => <li className="row" key={item.id}>
+        <button className="text-link" type="button" onClick={() => loadPreset(item)}>Load {item.name}</button>
+        <button className="button quiet" type="button" aria-label={`Remove ${item.name}`} disabled={presetBusy} onClick={() => void changePreset(item.id)}>Remove</button>
+      </li>)}</ul>}
+    </section>
     {result && <div className="stack top-gap"><section className="panel"><div className="block-heading"><div><h2>Equity curves</h2><p>{result.data.source}</p></div><div className="segments"><button className={selection === "holdout" ? "selected" : ""} onClick={() => setSelection("holdout")}>Holdout</button><button className={selection === "development" ? "selected" : ""} onClick={() => setSelection("development")}>Development</button></div></div>
       <MarketChart label="Strategy equity curves" curves={result.reports.map(item => ({ name: item[selection].name, points: item[selection].equity }))} />
       <div className="table-scroll"><table><thead><tr>{["Strategy", "Trades", "Net return", "Buy & hold", "Max drawdown", "CAGR", "Sharpe", "Sortino", "Win rate", "Profit factor", "Net P&L per trade"].map(heading => <th key={heading}>{heading}</th>)}</tr></thead><tbody>

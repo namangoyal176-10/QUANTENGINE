@@ -8,13 +8,13 @@
 
 ## Explore
 
-1. Open the landing page and choose **Explore demo**, or select a feature card to open that workspace page directly. A private session starts with ₹1,00,000 virtual cash and labeled synthetic quotes.
+1. Sign in or register, then choose Beginner or Professional mode. Every new workspace starts with ₹1,00,000 in virtual cash and labeled synthetic quotes. The original landing page is available as the signed-in **Platform overview**.
 2. Search for an instrument, inspect candles or try **Analyze before trading**. The planner opens with a worked example. Enable hypothetical probabilities to calculate its illustrative expectancy.
 3. Open **Strategy lab** for identical-assumption comparisons on development and holdout data. **Model evaluation** shows validation metrics while withholding predictive probabilities.
 4. Complete an Academy quiz, book a paper fill, reconcile the journal, or try replay and the synthetic order book.
 5. For a synthetic long research report, choose **Practice this strategy**, recalculate the editable plan, then explicitly confirm the order in the paper ticket. The research report and paper order stay separate.
 
-Registration and login both redirect to [the trading dashboard](http://localhost:3000/terminal). The [login](http://localhost:3000/login), [registration](http://localhost:3000/register), [paper wallet](http://localhost:3000/terminal/paper), [strategy analysis](http://localhost:3000/terminal/strategies) and [pre-trade report](http://localhost:3000/terminal/pretrade) are direct routes.
+First-time registration leads to experience selection. Sign-in returns to the requested feature or the saved dashboard. The [login](http://localhost:3000/login), [registration](http://localhost:3000/register), [paper wallet](http://localhost:3000/terminal/paper), [strategy analysis](http://localhost:3000/terminal/strategies) and [pre-trade report](http://localhost:3000/terminal/pretrade) are direct routes.
 
 ## Run natively
 
@@ -27,7 +27,6 @@ Requires Node 22, npm and Python 3.14. From the repository root:
 
 - Landing page and terminal [http://127.0.0.1:3000](http://127.0.0.1:3000)
 - API health [http://127.0.0.1:8001/health](http://127.0.0.1:8001/health)
-- OpenAPI documentation [http://127.0.0.1:8001/docs](http://127.0.0.1:8001/docs)
 
 Native setup defaults to a persistent SQLite database. To use PostgreSQL, create a dedicated database and set `QUANTENGINE_DATABASE_URL` before running migrations and starting the services. `.env.example` lists settings. Use `QUANTENGINE_API_PORT` for a different API port and `QUANTENGINE_WEB_PORT` for a different frontend port, with matching URL and allowed origin settings if specified.
 
@@ -39,17 +38,23 @@ Copy `.env.example` to `.env`, set a URL-safe `QUANTENGINE_POSTGRES_PASSWORD`, t
 
 ## Connect a historical dataset
 
-Set `QUANTENGINE_HISTORICAL_DIR` and `QUANTENGINE_HISTORICAL_SOURCE`. Supply permitted daily CSVs named by instrument, such as `RELIANCE.csv` and `NIFTY50.csv`, with columns `date,open,high,low,close,volume` and ordered ISO dates. Select **Authorized historical CSV** in the terminal. The application reports unavailable symbols explicitly. Paper trading and the exchange always use synthetic prices. OAuth is unavailable. To give a registered account password recovery, set the SMTP settings below.
+Set `QUANTENGINE_HISTORICAL_DIR` and `QUANTENGINE_HISTORICAL_SOURCE`. Supply permitted daily CSVs named by instrument, such as `RELIANCE.csv` and `NIFTY50.csv`, with columns `date,open,high,low,close,volume` and ordered ISO dates. Select **Authorized historical CSV** in the terminal. The application reports unavailable symbols explicitly. Paper trading and the exchange always use synthetic prices.
 
 ### Private Upstox market data
 
-Use the [Upstox Analytics Token](https://upstox.com/developer/api-documentation/analytics-token/) from your own Upstox account. In QuantEngine, register and copy your **Workspace ID** from Settings. Set `QUANTENGINE_UPSTOX_OWNER_ID` to that ID and `QUANTENGINE_UPSTOX_ACCESS_TOKEN` to the token in your local `.env`, then restart. Only that existing account can select **Authorized Upstox daily and quote**. The setting is intended for the broker account holder's own private research. Review [Upstox's usage policy](https://upstox.com/developer/api-documentation/api-usage-policy/) before enabling it. Third-party and demo workspaces must use data licensed for their users or the synthetic dataset.
+Use the [Upstox Analytics Token](https://upstox.com/developer/api-documentation/analytics-token/) from your own Upstox account. In QuantEngine, register and copy your **Workspace ID** from Settings. Set `QUANTENGINE_UPSTOX_OWNER_ID` to that ID and `QUANTENGINE_UPSTOX_ACCESS_TOKEN` to the token in your local `.env`, then restart. Only that existing account can select **Authorized Upstox daily and quote**. The setting is intended for the broker account holder's own private research. Review [Upstox's usage policy](https://upstox.com/developer/api-documentation/api-usage-policy/) before enabling it. Other registered workspaces use the synthetic dataset or separately authorized data.
 
 The adapter reads completed daily candles, timestamped quote snapshots, recent headlines and available key ratios. Provider quote snapshots can be delayed or stale. Candles always show their last completed session. The public Upstox NSE instrument master was used to verify the supported symbols. Search for `TATAMOTORS` redirects the symbol lookup to `TMPV`; `TMCV` is also available as a distinct instrument. See [NSE's symbol change notice](https://nsearchives.nseindia.com/corporate/vinodn_16102025185058_CML70875.pdf).
 
-### Password recovery and XGBoost
+### Authentication and email delivery
 
-For password recovery, set `QUANTENGINE_PUBLIC_ORIGIN` to your exact frontend URL and fill the SMTP host, sender and optional login variables from `.env.example`. The provider must support implicit TLS, normally on port 465. Reset links expire after 30 minutes and each reset revokes existing sessions.
+For email verification of new registrations and password recovery, set `QUANTENGINE_PUBLIC_ORIGIN` to your exact frontend URL and fill the SMTP host, sender and optional login variables from `.env.example`. The provider must support implicit TLS, normally on port 465. Verification links expire after 24 hours. Reset links expire after 30 minutes and each reset revokes existing sessions.
+
+Google and GitHub are optional. Create a Google Web OAuth client or a GitHub OAuth App and register the exact callback path for your frontend origin. For local use this is `http://localhost:3000/api/auth/oauth/google/callback` or `http://localhost:3000/api/auth/oauth/github/callback`. Set `QUANTENGINE_PUBLIC_ORIGIN` and the corresponding `QUANTENGINE_GOOGLE_CLIENT_ID` and `QUANTENGINE_GOOGLE_CLIENT_SECRET`, or `QUANTENGINE_GITHUB_CLIENT_ID` and `QUANTENGINE_GITHUB_CLIENT_SECRET`, on the backend. Hosted OAuth requires HTTPS and `QUANTENGINE_SECURE_COOKIE=1`. Password accounts continue signing in with email unless they were originally created with a provider. Social sign-up requires acceptance of the terms and a verified provider email. [Google OAuth configuration](https://developers.google.com/identity/protocols/oauth2/web-server) · [GitHub OAuth configuration](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps)
+
+Application pages and research APIs require an active registered session. Passwords use Argon2, sessions use revocable HttpOnly cookies, and authenticated data responses disable caching. Select **Remember me** for a persistent 30-day cookie. Regular sessions expire after one day. Legal pages and authentication pages are public. Choose **Profile menu → Change password** to update a password and revoke other sessions. Strategy Lab saves presets to the current workspace.
+
+### Prediction model runtime
 
 The **AI Predictions** page runs the selected logistic regression or XGBoost model and saves historical evaluations. On macOS, XGBoost needs an ARM-compatible OpenMP library. Install Homebrew's `libomp` or set `QUANTENGINE_OPENMP_DIR` to an existing compatible library directory before startup. The local verification used the OpenMP library installed with Anaconda. For financial data, choose authorized historical CSV or private Upstox data when permitted. Synthetic tests exercise the pipeline only. Release of probabilities also requires independent prospective review.
 
@@ -105,8 +110,8 @@ The AI Predictions page compares logistic regression, XGBoost and LightGBM. Conf
 
 - [Beginner Dashboard](http://localhost:3000/terminal/beginner) has a progress-based learning roadmap, an interactive chart lesson, a simpler market view and guided paper trading.
 - [Professional Dashboard](http://localhost:3000/terminal/professional) opens the market terminal, with shortcuts to strategy verification, the financial calculation auditor and prediction performance.
-- Choose a mode from the landing page, or use the header and sidebar selectors inside the workspace. The selected mode survives authentication and is stored on the account profile. Entering a protected feature through a landing card preserves that feature as the destination after signing in.
-- Guests can open either demo from its landing card. The demo is a separate session with ₹1,00,000 of starting virtual cash. Switching mode within a session keeps the same wallet, holdings, watchlist, fills and lessons. Both layouts use the same data-source selector, APIs and calculation engines.
+- Choose a mode during onboarding, from the signed-in Platform overview, or with the dashboard selectors. The selected mode is saved on the account. Direct links to protected features preserve the destination through password sign-in.
+- Switching mode keeps the same wallet, holdings, watchlist, saved strategies, fills and lessons. Both layouts use the same data-source selector, APIs and calculation engines.
 
 ## Continuous private market intelligence
 
@@ -119,7 +124,7 @@ Use **Live Market** in either workspace mode. With the synthetic source it shows
 3. Set `QUANTENGINE_UPSTOX_ACCESS_TOKEN='your-token-here'` and `QUANTENGINE_UPSTOX_OWNER_ID='your-workspace-id'` in the local, ignored `.env` at the repository root, or in the API and worker services’ secret environment on your host. Set `QUANTENGINE_UPSTOX_QUOTE_ENTITLEMENT=live` only when the authorized feed supplies real-time quotes. The default is conservative. Restrict the local file with `chmod 600 .env`. Rotate the credential before its Upstox expiry and restart the API and worker after rotation.
 4. Start the API and web app. Run a separate worker using the same PostgreSQL database and owner settings. In Market Data Settings, choose **Private Upstox**, test a covered symbol, and confirm the displayed date is an exchange session. A successful historical REST test confirms historical access. To verify real-time streaming, open Live Market during an exchange session and check the latest provider frame and individual quote timestamps.
 
-Upstox allows personal research and private paper trading. Licensed observations and research are restricted to the configured broker account holder’s registered QuantEngine account. Public and demo users can use the synthetic dataset. Keep the database and backups private and review the [Upstox API usage policy](https://upstox.com/developer/api-documentation/api-usage-policy/) before deploying.
+Upstox allows personal research and private paper trading. Licensed observations and research are restricted to the configured broker account holder’s registered QuantEngine account. Other registered users can use the synthetic dataset. Keep the database and backups private and review the [Upstox API usage policy](https://upstox.com/developer/api-documentation/api-usage-policy/) before deploying.
 
 ### Start the worker
 

@@ -4,6 +4,7 @@ from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
+from quantengine import auth
 from quantengine.db import Base, make_engine
 from quantengine.main import create_app
 
@@ -13,6 +14,7 @@ PASSWORD = "Correct-ocean-14281!"
 
 @pytest.fixture
 def app(tmp_path):
+    auth.limits.clear()
     engine = make_engine(f"sqlite:///{tmp_path / 'test.db'}")
     Base.metadata.create_all(engine)
     yield create_app(engine)
@@ -20,7 +22,10 @@ def app(tmp_path):
 
 
 def register(client, name):
-    response = client.post("/auth/register", json={"email": f"{name}@example.com", "password": PASSWORD})
+    response = client.post(
+        "/auth/register",
+        json={"email": f"{name}@example.com", "password": PASSWORD, "name": name, "accepted_terms": True},
+    )
     assert response.status_code == 201, response.text
     assert "HttpOnly" in response.headers["set-cookie"]
     assert "SameSite=lax" in response.headers["set-cookie"]
@@ -53,7 +58,7 @@ def test_registration_profile_ownership_and_logout(app):
             == 200
         )
         assert a.get("/auth/me").json()["profile"]["name"] == "First"
-        assert a.get("/paper").json()["cash"] == "25000.00"
+        assert a.get("/paper").json()["cash"] == "100000.00"
         assert (
             a.request("DELETE", "/auth/me", json={"email": "first@example.com", "password": PASSWORD}).status_code
             == 204
@@ -63,8 +68,8 @@ def test_registration_profile_ownership_and_logout(app):
 
 def test_paper_orders_reconcile_and_duplicate_is_atomic(app):
     with TestClient(app, headers=HEADERS) as trader, TestClient(app, headers=HEADERS) as other:
-        assert trader.post("/auth/demo").status_code == 200
-        assert other.post("/auth/demo").status_code == 200
+        register(trader, "paper-trader")
+        register(other, "other-trader")
         params = {"key": str(uuid4()), "symbol": "INFY", "side": "buy", "shares": 3}
         token = trader.cookies.get("qe_session")
 
@@ -94,8 +99,8 @@ def test_paper_orders_reconcile_and_duplicate_is_atomic(app):
 
 def test_private_replay_has_no_future_and_checks_owner(app):
     with TestClient(app, headers=HEADERS) as a, TestClient(app, headers=HEADERS) as b:
-        a.post("/auth/demo")
-        b.post("/auth/demo")
+        register(a, "workspace-alpha")
+        register(b, "workspace-beta")
         initial = a.post("/replays", json={"symbol": "RELIANCE", "length": 15}).json()
         path = f"/replays/{initial['id']}"
         assert b.get(path).status_code == 404
@@ -112,7 +117,8 @@ def test_private_replay_has_no_future_and_checks_owner(app):
 def test_provenance_pretrade_and_request_origin(app, monkeypatch):
     monkeypatch.delenv("QUANTENGINE_HISTORICAL_DIR", raising=False)
     with TestClient(app, headers=HEADERS) as client:
-        assert client.post("/auth/demo", headers={"Origin": "https://unrelated.example"}).status_code == 403
+        assert client.post("/auth/logout", headers={"Origin": "https://unrelated.example"}).status_code == 403
+        register(client, "research")
         assert client.get("/stocks/TCS?mode=historical").status_code == 503
         series = client.get("/stocks/TCS?limit=20").json()
         assert len(series["candles"]) == 20 and series["data"]["kind"] == "synthetic"
@@ -132,6 +138,7 @@ def test_provenance_pretrade_and_request_origin(app, monkeypatch):
 
 def test_scanner_filters_sector_sorts_and_discloses_signal_basis(app):
     with TestClient(app, headers=HEADERS) as client:
+        register(client, "scanner")
         result = client.get("/scanner?sector=Technology&order_by=symbol").json()
         assert [item["symbol"] for item in result["candidates"]] == ["INFY", "TCS"]
         assert all(item["reasons"] and item["data"]["kind"] == "synthetic" for item in result["candidates"])
@@ -143,8 +150,8 @@ def test_conditional_orders_reserve_capital_and_fill_once(app):
     from quantengine.paper import START, paper_candle
 
     with TestClient(app, headers=HEADERS) as a, TestClient(app, headers=HEADERS) as b:
-        a.post("/auth/demo")
-        b.post("/auth/demo")
+        register(a, "workspace-alpha")
+        register(b, "workspace-beta")
         key = str(uuid4())
         limit = max(paper_candle("INFY", START + 1).open, paper_candle("INFY", START + 1).close)
         buy = {"key": key, "symbol": "INFY", "shares": 30, "side": "buy", "kind": "limit", "limit": str(limit)}
@@ -184,16 +191,21 @@ def test_conditional_orders_reserve_capital_and_fill_once(app):
 
 
 def test_password_reset_is_single_use_and_revokes_sessions(app, monkeypatch):
-    from quantengine import auth
-
     for name in ("HOST", "FROM"):
         monkeypatch.setenv(f"QUANTENGINE_SMTP_{name}", "example.com")
     monkeypatch.setenv("QUANTENGINE_PUBLIC_ORIGIN", "http://localhost:3000")
     received = {}
     monkeypatch.setattr(auth, "send_recovery", lambda email, token: received.update({email: token}))
+    monkeypatch.setattr(auth, "deliver_verification", lambda email, token: received.update({email: token}))
     with TestClient(app, headers=HEADERS) as client:
-        register(client, "recovery")
         email = "recovery@example.com"
+        registration = client.post(
+            "/auth/register",
+            json={"email": email, "password": PASSWORD, "name": "Recovery", "accepted_terms": True},
+        )
+        assert registration.json() == {"verification_required": True}
+        assert client.post("/auth/verification/confirm", json={"token": received[email]}).status_code == 204
+        assert client.post("/auth/login", json={"email": email, "password": PASSWORD}).is_success
         response = client.post("/auth/password/request", json={"email": email})
         assert response.status_code == 202
         assert (
@@ -219,10 +231,10 @@ def test_provider_authorization_and_tata_alias(app, monkeypatch):
         upstox, "snapshot", lambda symbol: {"price": 100, "as_of": "2026-12-10T09:00:00+00:00", "symbol": symbol}
     )
     with TestClient(app, headers=HEADERS) as client:
-        assert client.get("/instruments?q=TATAMOTORS").json()[0]["symbol"] == "TMPV"
-        assert client.get("/stocks/TATAMOTORS").json()["symbol"] == "TMPV"
         assert client.get("/stocks/TCS/quote").status_code == 401
         register(client, "unlicensed")
+        assert client.get("/instruments?q=TATAMOTORS").json()[0]["symbol"] == "TMPV"
+        assert client.get("/stocks/TATAMOTORS").json()["symbol"] == "TMPV"
         assert client.get("/stocks/TCS/quote").status_code == 403
         register(client, "licensed")
         monkeypatch.setenv("QUANTENGINE_UPSTOX_OWNER_ID", client.get("/auth/me").json()["workspace_id"])
@@ -232,6 +244,7 @@ def test_provider_authorization_and_tata_alias(app, monkeypatch):
 
 def test_prediction_is_recorded_without_publishing_probabilities(app):
     with TestClient(app, headers=HEADERS) as client:
+        register(client, "predictions")
         report = client.get("/predictions/INFY?horizon=5").json()
         assert report["probabilities"] is None and report["validation"] is not None
         assert client.get("/prediction-history/INFY").json() == [report]
@@ -326,7 +339,9 @@ def test_mode_is_persisted_without_replacing_identity_wallet_or_progress(app):
     credentials = {"email": "mode-workspace@example.com", "password": PASSWORD}
     with TestClient(app, headers=HEADERS) as client:
         assert client.put("/auth/mode", json={"mode": "beginner"}).status_code == 401
-        registered = client.post("/auth/register", json={**credentials, "mode": "beginner"}).json()
+        registered = client.post(
+            "/auth/register", json={**credentials, "mode": "beginner", "name": "Mode test", "accepted_terms": True}
+        ).json()
         assert registered["profile"]["mode"] == "beginner"
         assert client.put("/watchlist/INFY", json={"watched": True}).status_code == 200
         assert client.post("/academy/markets/answers", json={"answer": 1}).json()["passed"]
@@ -353,16 +368,31 @@ def test_mode_is_persisted_without_replacing_identity_wallet_or_progress(app):
         assert client.get("/paper").json() == wallet
 
 
-def test_guest_mode_selection_reuses_demo_workspace(app):
-    with TestClient(app, headers=HEADERS) as guest, TestClient(app, headers=HEADERS) as other:
-        assert guest.post("/auth/demo", json={"mode": "beginner"}).json()["profile"]["mode"] == "beginner"
-        token = guest.cookies.get("qe_session")
-        assert guest.put("/watchlist/TCS", json={"watched": True}).status_code == 200
-        assert guest.post("/auth/demo", json={"mode": "professional"}).json()["profile"]["mode"] == "professional"
-        assert guest.cookies.get("qe_session") == token
-        assert guest.get("/watchlist").json() == ["TCS"]
-        assert other.post("/auth/demo", json={"mode": "beginner"}).json()["profile"]["mode"] == "beginner"
-        assert other.get("/watchlist").json() == []
+def test_guest_access_is_disabled_even_with_an_old_demo_session(app):
+    from quantengine.db import Account, LoginSession, transaction
+
+    token = "a" * 43
+    with transaction(app.state.engine, write=True) as db:
+        db.add(Account(id="legacy-demo", demo=True))
+        db.flush()
+        db.add(LoginSession(token=auth.digest(token), account_id="legacy-demo", expires=auth.timestamp() + 1000))
+    with TestClient(app, headers={**HEADERS, "Cookie": f"qe_session={token}"}) as client:
+        assert client.post("/auth/demo").status_code == 410
+        assert client.get("/auth/me").status_code == 401
+        for endpoint in (
+            "/stocks/INFY",
+            "/markets",
+            "/scanner",
+            "/strategies",
+            "/academy",
+            "/paper",
+            "/live-market",
+            "/market-data/status",
+            "/market-data/catalogue",
+            "/saved-strategies",
+            "/prediction-history/INFY",
+        ):
+            assert client.get(endpoint).status_code == 401
 
 
 def test_live_dashboard_isolates_private_quotes_from_other_accounts_and_demo(app, monkeypatch):
@@ -412,8 +442,97 @@ def test_live_dashboard_isolates_private_quotes_from_other_accounts_and_demo(app
         assert result["data_status"] == "Live Data"
         assert result["benchmarks"][0]["quote"]["price"] == 12345
         assert guest.get("/live-market").status_code == 401
-        guest.post("/auth/demo").raise_for_status()
+        register(guest, "second-live-owner")
         disconnected = guest.get("/live-market?mode=upstox").json()
         assert disconnected["data_status"] == "Disconnected"
         assert disconnected["benchmarks"][0]["quote"] is None
         assert guest.get("/live-market").json()["data_status"] == "Demo Data"
+
+
+def test_verification_blocks_login_and_uses_single_use_links(app, monkeypatch):
+    for key, value in {
+        "SMTP_HOST": "example.com",
+        "SMTP_FROM": "support@example.com",
+        "PUBLIC_ORIGIN": "http://localhost:3000",
+    }.items():
+        monkeypatch.setenv(f"QUANTENGINE_{key}", value)
+    sent = []
+    monkeypatch.setattr(auth, "deliver_verification", lambda email, token: sent.append((email, token)))
+    credentials = {"email": "verify@example.com", "password": PASSWORD}
+    registration = {**credentials, "name": "Verify", "accepted_terms": True}
+    with TestClient(app, headers=HEADERS) as client:
+        assert client.post("/auth/register", json={**registration, "accepted_terms": False}).status_code == 422
+        response = client.post("/auth/register", json=registration)
+        assert response.status_code == 201 and "set-cookie" not in response.headers
+        assert client.post("/auth/register", json=registration).status_code == 409
+        assert client.post("/auth/login", json=credentials).status_code == 403
+        first = sent[-1][1]
+        assert client.post("/auth/verification/resend", json={"email": credentials["email"]}).status_code == 202
+        assert client.post("/auth/verification/confirm", json={"token": first}).status_code == 400
+        payload = {"token": sent[-1][1]}
+        assert client.post("/auth/verification/confirm", json=payload).status_code == 204
+        assert client.post("/auth/verification/confirm", json=payload).status_code == 400
+        assert client.post("/auth/login", json=credentials).json()["profile"]["onboarding_required"]
+
+
+def test_password_change_and_strategy_ownership(app):
+    with TestClient(app, headers=HEADERS) as owner, TestClient(app, headers=HEADERS) as other:
+        register(owner, "strategy-owner")
+        register(other, "strategy-other")
+        preset = owner.post(
+            "/saved-strategies", json={"name": "Opening range", "symbol": "INFY", "strategies": ["breakout"]}
+        )
+        assert preset.status_code == 201
+        assert other.get("/saved-strategies").json() == []
+        assert other.delete(f"/saved-strategies/{preset.json()['id']}").status_code == 404
+        assert owner.get("/saved-strategies").json() == [preset.json()]
+        token = owner.cookies.get("qe_session")
+        new = "ANew-Workspace-Phrase-482!"
+        assert (
+            owner.post("/auth/password/change", json={"current": "incorrect", "password": new}).status_code == 403
+        )
+        assert owner.post("/auth/password/change", json={"current": PASSWORD, "password": new}).status_code == 204
+        assert owner.cookies.get("qe_session") != token
+        assert owner.get("/auth/me", headers={"Cookie": f"qe_session={token}"}).status_code == 401
+        assert owner.get("/saved-strategies").json() == [preset.json()]
+        assert (
+            owner.post(
+                "/auth/login", json={"email": "strategy-owner@example.com", "password": PASSWORD}
+            ).status_code
+            == 401
+        )
+
+
+def test_optional_oauth_state_is_bound_to_browser_and_consumed_once(app, monkeypatch):
+    from urllib.parse import parse_qs, urlsplit
+
+    from quantengine import oauth
+
+    with TestClient(app, headers=HEADERS, follow_redirects=False) as client:
+        assert client.get("/auth/oauth/google/start").status_code == 404
+        monkeypatch.setenv("QUANTENGINE_GOOGLE_CLIENT_ID", "fixture-client")
+        monkeypatch.setenv("QUANTENGINE_GOOGLE_CLIENT_SECRET", "fixture-secret")
+        monkeypatch.setenv("QUANTENGINE_PUBLIC_ORIGIN", "http://localhost:3000")
+        assert client.get("/auth/integrations").json()["google"]
+        monkeypatch.setattr(
+            oauth, "verified_identity", lambda *_: ("stable-provider-id", "social@example.com", "Social")
+        )
+        launch = client.get("/auth/oauth/google/start?accepted_terms=true")
+        params = parse_qs(urlsplit(launch.headers["location"]).query)
+        assert params["code_challenge_method"] == ["S256"]
+        flow_cookie = client.cookies.get("qe_oauth_google")
+        callback = f"/auth/oauth/google/callback?code=fixture-code&state={params['state'][0]}"
+        assert client.get(callback).headers["location"] == "/login?oauth_error=invalid"
+        tampered = flow_cookie[:-1] + "0"
+        assert (
+            client.get(callback, headers={"Cookie": f"qe_oauth_google={tampered}"}).headers["location"]
+            == "/login?oauth_error=invalid"
+        )
+        response = client.get(callback, headers={"Cookie": f"qe_oauth_google={flow_cookie}"})
+        assert response.headers["location"] == "/onboarding"
+        session = client.get("/auth/me").json()
+        assert session["email"] == "social@example.com" and not session["password_enabled"]
+        assert (
+            client.get(callback, headers={"Cookie": f"qe_oauth_google={flow_cookie}"}).headers["location"]
+            == "/login?oauth_error=invalid"
+        )

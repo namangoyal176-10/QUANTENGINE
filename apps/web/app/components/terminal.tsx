@@ -9,7 +9,7 @@ import { api, ApiError, type Session } from "./api";
 import { BeginnerDashboard, GettingStarted } from "./beginner";
 import { authPath, dashboardPath, workspaceMode, type WorkspaceMode } from "./navigation";
 import { Brand } from "./brand";
-import { DemoButton } from "./landing";
+import { endBrowserSession } from "./session-boundary";
 import { DataSettings, type Catalogue } from "./data-settings";
 import { Dashboard, Market, Scanner } from "./market";
 import { LiveDashboard, useLiveMarket } from "./live-market";
@@ -53,10 +53,10 @@ function WorkspaceModeSelect({ label, value, busy, update }: {
   </select>;
 }
 
-export function Terminal({ page, lesson }: { page: string; lesson?: string }) {
+export function Terminal({ page, lesson, initialSession }: { page: string; lesson?: string; initialSession: Session }) {
   const client = useQueryClient();
   const router = useRouter();
-  const session = useQuery({ queryKey: ["session"], queryFn: () => api<Session>("/auth/me") });
+  const session = useQuery({ queryKey: ["session"], queryFn: () => api<Session>("/auth/me"), initialData: initialSession });
   const requestedMode = workspaceMode(page);
   const activePage = requestedMode ? "overview" : page;
   const savedMode = workspaceMode(session.data?.profile.mode) ?? "beginner";
@@ -134,14 +134,13 @@ export function Terminal({ page, lesson }: { page: string; lesson?: string }) {
   async function logOut() {
     setLogoutError("");
     try {
-      await api("/auth/logout", "POST"); client.clear(); router.push("/");
+      await api("/auth/logout", "POST"); client.clear(); endBrowserSession();
     } catch (error) { setLogoutError(String(error instanceof Error ? error.message : error)); }
   }
   if (session.isPending || !preferencesReady) return <main className="auth-wrap"><Brand /><div className="panel auth-card"><h1>Opening workspace</h1><div className="skeleton" style={{ height: 90 }} /></div></main>;
   const destination = page === "overview" ? "/terminal" : `/terminal/${page}`;
-  if (!session.data) return <main className="auth-wrap"><Brand /><div className="panel auth-card"><h1>{session.error instanceof ApiError && session.error.status === 401 ? "Open a workspace" : "Workspace unavailable"}</h1>
-    <p className="muted">{session.error instanceof ApiError && session.error.status === 401 ? "Explore the demo or sign in to access your saved research and simulations." : session.error?.message}</p>
-    <DemoButton destination={destination} mode={requestedMode} />
+  if (!session.data) return <main className="auth-wrap"><Brand /><div className="panel auth-card"><h1>{session.error instanceof ApiError && session.error.status === 401 ? "Sign in to your workspace" : "Workspace unavailable"}</h1>
+    <p className="muted">{session.error instanceof ApiError && session.error.status === 401 ? "Sign in to access your saved research and simulations." : session.error?.message}</p>
     <div className="choice-row"><Link className="text-link" href={authPath("login", destination, requestedMode)}>Sign in <ArrowRight size={15} /></Link>
       <Link className="text-link" href={authPath("register", destination, requestedMode)}>Create account <ArrowRight size={15} /></Link></div></div></main>;
   const user = session.data;
@@ -175,13 +174,20 @@ export function Terminal({ page, lesson }: { page: string; lesson?: string }) {
       <div className="sidebar-mode"><WorkspaceModeSelect label="Sidebar workspace mode" value={selected} busy={modeBusy} update={updateWorkspaceMode} /></div>
       <nav aria-label="Workspace">{nav.map(group => <div className="nav-group" key={group.label}><span className="nav-label">{group.label}</span>
         {group.items.map(([url, label, Icon]) => <Link key={url} href={url === "overview" ? (page === "overview" ? "/terminal" : dashboardPath(selected)) : `/terminal/${url}`} title={label} aria-current={url === activePage ? "page" : undefined} onClick={() => setSidebar(false)}><Icon size={17} /><span>{label}</span></Link>)}</div>)}</nav>
-      <div className="sidebar-foot"><Link href="/methodology"><CircleHelp size={17} /><span>Methodology</span></Link><button onClick={logOut}><LogOut size={17} /><span>Sign out</span></button>{logoutError && <p className="error" role="alert">{logoutError}</p>}</div>
+      <div className="sidebar-foot"><Link href="/overview"><LayoutDashboard size={17} /><span>Platform overview</span></Link><Link href="/methodology"><CircleHelp size={17} /><span>Methodology</span></Link><button onClick={logOut}><LogOut size={17} /><span>Sign out</span></button>{logoutError && <p className="error" role="alert">{logoutError}</p>}</div>
     </aside>
     <div className="terminal" inert={palette}>
       <header className="terminal-top"><div className="breadcrumb"><button className="icon-button mobile-only" aria-label="Open menu" onClick={() => setSidebar(true)}><Menu size={20} /></button><span>Workspace</span><span>/</span><strong>{pageTitle}</strong></div>
         <div className="top-actions"><WorkspaceModeSelect label="Workspace mode" value={selected} busy={modeBusy} update={updateWorkspaceMode} /><button className="search-control" aria-label="Search symbols" onClick={() => setPalette(true)}><Search size={16} /><span>Search symbols</span><kbd><Command size={11} /> K</kbd></button>
         <button className="icon-button" aria-label="Notifications" aria-expanded={notice} onClick={() => setNotice(value => !value)}><Bell size={18} /></button>
-        <Link className="avatar" title="Account settings" aria-label="Account settings" href="/terminal/settings">{name.slice(0, 2).toUpperCase()}</Link></div>
+        <details className="profile-menu"><summary className="avatar" aria-label="Profile menu">{name.slice(0, 2).toUpperCase()}</summary>
+          <div className="panel profile-popover stack"><strong>{name}</strong><span className="muted small">{user.email}</span>
+          <span className="small">{selected === "beginner" ? "Beginner Mode" : "Professional Mode"}</span>
+          <Link className="text-link" href="/terminal/settings">Account settings</Link>
+          <Link className="text-link" href="/terminal/settings#change-password">Change password</Link>
+          <WorkspaceModeSelect label="Switch mode" value={selected} busy={modeBusy} update={updateWorkspaceMode} />
+          <button type="button" className="button secondary" onClick={logOut}>Log out</button>
+          {logoutError && <p className="error" role="alert">{logoutError}</p>}</div></details></div>
       </header>
       {notice && <section className="panel notification"><div className="row"><h3>Notifications</h3><button className="icon-button" aria-label="Close notifications" onClick={() => setNotice(false)}><X size={17} /></button></div>{liveAlerts.data?.daily?.alerts.length ? <ul>{liveAlerts.data.daily.alerts.map(alert => <li key={alert.symbol}><strong>{alert.symbol}</strong> · {alert.message}</li>)}</ul> : <p className="muted">No completed-session research alerts. Paper fills appear in the trading journal.</p>}<Link href="/terminal/journal" className="text-link" onClick={() => setNotice(false)}>Open journal <ArrowRight size={14} /></Link></section>}
       <main className="terminal-main">
@@ -197,7 +203,7 @@ export function Terminal({ page, lesson }: { page: string; lesson?: string }) {
         {page === "markets" && <Market {...research} switchToDemo={switchToDemo} setSymbol={chooseSymbol} beginner={beginner} />}
         {page === "pretrade" && <Planner {...research} setSymbol={chooseSymbol} beginner={beginner} pretrade />}
         {page === "planner" && <Planner {...research} setSymbol={chooseSymbol} beginner={beginner} />}
-        {(page === "strategies" || page === "backtesting") && <StrategyLab {...research} setSymbol={chooseSymbol} beginner={beginner} />}
+        {(page === "strategies" || page === "backtesting") && <StrategyLab {...research} setSymbol={chooseSymbol} setMode={chooseMode} beginner={beginner} />}
         {page === "prediction" && <Prediction {...research} setSymbol={chooseSymbol} beginner={beginner} />}
         {page === "academy" && <Academy key={lesson ?? "markets"} initialLesson={lesson} />}
         {page === "paper" && <Paper symbol={symbol} setSymbol={chooseSymbol} beginner={beginner} />}

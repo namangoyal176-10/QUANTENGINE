@@ -4,10 +4,11 @@ import math
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from typing import Literal
+from uuid import uuid4
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
 from engines import catalogue, market_data
@@ -17,8 +18,8 @@ from engines.financial_math import TradePlan, calculate
 from engines.indicators import technical
 from engines.prediction import evaluate
 from quantengine import live_state
-from quantengine.auth import rate_limit, timestamp
-from quantengine.db import ModelEvaluation, WorkspaceEvaluation, transaction
+from quantengine.auth import current, rate_limit, timestamp
+from quantengine.db import SavedStrategy, WorkspaceEvaluation, transaction
 from quantengine.market_workspace import Feed, Mode, account_for, authorized_upstox
 
 router = APIRouter(tags=["research"])
@@ -351,6 +352,64 @@ class BacktestRequest(BaseModel):
     config: BacktestConfig = Field(default_factory=BacktestConfig)
 
 
+class StrategyPreset(BacktestRequest):
+    name: str = Field(min_length=1, max_length=80, pattern=r".*\S.*")
+
+
+def preset_view(item):
+    return {"id": item.id, "name": item.name, **item.parameters}
+
+
+@router.get("/saved-strategies")
+def saved_strategies(request: Request):
+    with transaction(request.app.state.engine) as db:
+        account = current(db, request)
+        return [
+            preset_view(item)
+            for item in db.scalars(
+                select(SavedStrategy)
+                .where(SavedStrategy.account_id == account.id)
+                .order_by(SavedStrategy.created.desc(), SavedStrategy.id)
+            )
+        ]
+
+
+@router.post("/saved-strategies", status_code=201)
+def save_strategy(data: StrategyPreset, request: Request):
+    rate_limit(request, "save-strategy", 20, seconds=60)
+    if set(data.strategies) - STRATEGIES.keys():
+        raise HTTPException(422, "Choose supported strategies")
+    feed = Feed(request, data.mode)
+    symbol = market_data.canonical(data.symbol)
+    feed.metadata(symbol)
+    with transaction(request.app.state.engine, write=True) as db:
+        account = current(db, request, write=True)
+        count = db.scalar(
+            select(func.count()).select_from(SavedStrategy).where(SavedStrategy.account_id == account.id)
+        )
+        if count >= 50:
+            raise HTTPException(409, "Remove a saved strategy before adding another")
+        item = SavedStrategy(
+            account_id=account.id,
+            id=uuid4().hex,
+            name=data.name.strip(),
+            parameters={**data.model_dump(mode="json", exclude={"name"}), "symbol": symbol},
+            created=timestamp(),
+        )
+        db.add(item)
+        return preset_view(item)
+
+
+@router.delete("/saved-strategies/{item_id}", status_code=204)
+def delete_strategy(item_id: str, request: Request):
+    with transaction(request.app.state.engine, write=True) as db:
+        account = current(db, request, write=True)
+        item = db.get(SavedStrategy, (account.id, item_id))
+        if item is None:
+            raise HTTPException(404, "Saved strategy not found")
+        db.delete(item)
+
+
 def benchmark_returns(rows, feed):
     try:
         benchmark, _ = feed.fetch("NIFTY50")
@@ -437,45 +496,44 @@ def predictions(
         "benchmark": benchmark_source.get("dataset_version"),
         "sector": sector_source.get("dataset_version"),
     }
-    if mode != "synthetic" and feed.account is None:
-        return {"data": source, **evaluation}
-    owner = feed.account.id if feed.account and mode != "synthetic" else None
-    record = WorkspaceEvaluation if owner else ModelEvaluation
+    owner = account_for(request, required=True).id
     if validation := evaluation["validation"]:
-        key = (*((owner,) if owner else ()), market_data.canonical(symbol), validation["evaluation_id"])
+        key = (owner, market_data.canonical(symbol), validation["evaluation_id"])
         try:
             with transaction(request.app.state.engine, write=True) as db:
-                if db.get(record, key) is None:
+                if db.get(WorkspaceEvaluation, key) is None:
                     db.add(
-                        record(
-                            **({"account_id": owner} if owner else {}),
-                            symbol=market_data.canonical(symbol),
-                            evaluation_id=validation["evaluation_id"],
+                        WorkspaceEvaluation(
+                            account_id=owner,
+                            symbol=key[1],
+                            evaluation_id=key[2],
                             source=mode,
                             result={"data": source, **evaluation},
                             created=timestamp(),
                         )
                     )
         except IntegrityError:
-            # Concurrent calculation can save the same immutable evaluation first.
             with transaction(request.app.state.engine) as db:
-                if db.get(record, key) is None:
+                if db.get(WorkspaceEvaluation, key) is None:
                     raise
     return {"data": source, **evaluation}
 
 
 @router.get("/prediction-history/{symbol}")
 def prediction_history(symbol: str, request: Request, mode: Mode = "synthetic"):
-    feed = Feed(request, mode)
-    owner = feed.account.id if feed.account and mode != "synthetic" else None
-    if not owner and mode != "synthetic":
-        return []
-    record = WorkspaceEvaluation if owner else ModelEvaluation
+    Feed(request, mode)
+    owner = account_for(request, required=True).id
     with transaction(request.app.state.engine) as db:
-        query = select(record).where(record.symbol == market_data.canonical(symbol), record.source == mode)
-        if owner:
-            query = query.where(record.account_id == owner)
-        query = query.order_by(record.created.desc(), record.evaluation_id).limit(20)
+        query = (
+            select(WorkspaceEvaluation)
+            .where(
+                WorkspaceEvaluation.account_id == owner,
+                WorkspaceEvaluation.symbol == market_data.canonical(symbol),
+                WorkspaceEvaluation.source == mode,
+            )
+            .order_by(WorkspaceEvaluation.created.desc(), WorkspaceEvaluation.evaluation_id)
+            .limit(20)
+        )
         return [row.result for row in db.scalars(query)]
 
 

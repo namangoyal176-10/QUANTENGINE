@@ -1,34 +1,45 @@
 import Link from "next/link";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { AuthForm } from "../components/auth";
 import { Methodology } from "../components/methodology";
 import { Recovery } from "../components/recovery";
 import { Brand } from "../components/brand";
-import { dashboardPath, terminalDestination, workspaceMode } from "../components/navigation";
-import { DemoButton } from "../components/landing";
+import { authPath, terminalDestination, workspaceMode } from "../components/navigation";
+import { authOptions, readSession, sessionHome } from "../components/server-session";
+import { VerifyEmail } from "../components/verify-email";
 
 const content: Record<string, [string, string[]]> = {
   about: ["About QuantEngine AI", ["QuantEngine AI is a research and education terminal focused on NSE cash equities.",
-    "Explore the public demo, review hypothetical positions, compare chronological research and practice with virtual capital."]],
+    "Registered users can review hypothetical positions, compare chronological research and practice with virtual capital."]],
   risk: ["Risk disclosures", ["QuantEngine is for financial education, research and simulated trading. It offers no live execution; paper fills use synthetic daily prices.",
     "A stop-loss can execute at a worse price after a gap. Backtest returns depend on source quality, transaction costs and execution assumptions. Synthetic performance cannot establish a real-market edge.",
     "Trade assumptions and user-supplied probabilities are hypothetical. The application withholds actionable market recommendations and unvalidated probability estimates."]],
   privacy: ["Privacy information", ["The workspace stores your account email, a hashed password, preferences and simulated activity in its configured database. Session cookies identify the workspace.",
-    "Demo activity is isolated and expires. Registered users can delete their workspace from Settings. No broker credentials are collected."]],
-  "verify-email": ["Email verification", ["Email verification is unavailable in this environment. Local account registration uses password authentication."]],
+    "Registered users can delete their workspace from Settings. Market data credentials are configured separately on the private server."]],
+  terms: ["Terms of use", ["QuantEngine provides financial research, education and paper trading with virtual funds. Use market data only within your provider’s permissions.",
+    "Keep your account credentials private. Research results and simulated trades do not guarantee future returns."]],
 };
 export default async function Page({ params, searchParams }: {
   params: Promise<{ publicPage: string }>;
-  searchParams: Promise<{ mode?: string | string[]; next?: string | string[] }>;
+  searchParams: Promise<{ mode?: string | string[]; next?: string | string[]; oauth_error?: string | string[] }>;
 }) {
   const { publicPage } = await params;
   if (publicPage === "forgot-password" || publicPage === "reset-password") return <Recovery reset={publicPage === "reset-password"} />;
   if (publicPage === "login" || publicPage === "register") {
+    const session = await readSession();
     const query = await searchParams;
-    return <AuthForm signup={publicPage === "register"} mode={workspaceMode(query.mode)} destination={terminalDestination(query.next)} />;
+    const destination = terminalDestination(query.next);
+    if (session) {
+      const home = sessionHome(session);
+      redirect(session.profile.onboarding_required && destination ? `${home}?${new URLSearchParams({ next: destination })}`
+        : session.profile.onboarding_required ? home : destination ?? home);
+    }
+    return <AuthForm signup={publicPage === "register"} mode={workspaceMode(query.mode)} destination={destination}
+      options={await authOptions()} oauthError={typeof query.oauth_error === "string" ? query.oauth_error : undefined} />;
   }
   if (publicPage === "methodology") return <Methodology />;
-  if (publicPage === "demo") return <main className="auth-wrap"><Brand /><div className="panel auth-card"><h1>Explore the demo</h1><p className="muted">Open an isolated workspace with ₹1,00,000 virtual capital and synthetic market data.</p><DemoButton /><DemoButton mode="beginner" label="Try Beginner Demo" destination={dashboardPath("beginner")} /><DemoButton mode="professional" label="Try Professional Demo" destination={dashboardPath("professional")} /></div></main>;
+  if (publicPage === "verify-email") return <VerifyEmail />;
+  if (publicPage === "demo") redirect(authPath("login"));
   const entry = content[publicPage];
   if (!entry) notFound();
   return <main><header className="public-header"><div className="public-nav"><Brand /><Link className="button secondary" href="/">Return home</Link></div></header>

@@ -1,4 +1,4 @@
-"""Cookie sessions with server-side revocation and isolated demo identities."""
+"""Registered account sessions, recovery and email verification."""
 
 import hashlib
 import os
@@ -19,7 +19,7 @@ from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 
-from quantengine.db import Account, Fill, LoginSession, PaperIntent, PasswordReset, find_account, transaction
+from quantengine.db import Account, EmailVerification, LoginSession, PasswordReset, find_account, transaction
 
 router = APIRouter(prefix="/auth", tags=["authentication"])
 hasher = PasswordHasher()
@@ -44,6 +44,11 @@ class Credentials(ModeSelection):
     email: EmailStr
     password: str = Field(min_length=1, max_length=128)
     remember: bool = False
+
+
+class Registration(Credentials):
+    name: str = Field(min_length=1, max_length=60, pattern=r".*\S.*")
+    accepted_terms: Literal[True]
 
 
 class Profile(BaseModel):
@@ -89,7 +94,8 @@ def public_profile(account):
         "demo": account.demo,
         "profile": account.profile,
         "admin": account.admin,
-        "workspace_id": None if account.demo else account.id,
+        "workspace_id": account.id,
+        "password_enabled": account.password is not None,
     }
 
 
@@ -111,34 +117,70 @@ def issue_session(db, response, account, max_age, persistent):
 def current(db, request, *, write=False):
     token = request.cookies.get(cookie_name)
     if not token or len(token) > 64:
-        raise HTTPException(401, "Open a demo or sign in")
+        raise HTTPException(401, "Sign in to access your workspace")
     login = db.get(LoginSession, digest(token))
     if login is None or login.expires <= timestamp():
-        raise HTTPException(401, "Session expired. Open a demo or sign in.")
+        raise HTTPException(401, "Session expired. Sign in again.")
     account = find_account(db, login.account_id, write=write)
-    if account is None:
-        raise HTTPException(401, "Session expired")
+    if account is None or account.demo or account.profile.get("email_verification_required"):
+        raise HTTPException(401, "Sign in with a registered and verified account")
     return account
 
 
-@router.post("/register", status_code=201)
-def register(data: Credentials, request: Request, response: Response):
-    rate_limit(request, "register", 12)
-    if len(data.password) < 12 or data.password.casefold() in data.email.casefold():
+def require_account(request: Request):
+    with transaction(request.app.state.engine) as db:
+        current(db, request)
+
+
+def validate_password(password, email):
+    if len(password) < 12 or password.casefold() in email.casefold() or email.casefold() in password.casefold():
         raise HTTPException(422, "Use at least 12 characters and avoid using your email address")
-    account = Account(
+
+
+def new_account(email, name, password=None, *, verification=False, mode=None):
+    return Account(
         id=uuid4().hex,
-        email=data.email.casefold(),
-        password=hasher.hash(data.password),
-        profile={"mode": data.mode or "beginner"},
+        email=email.casefold(),
+        password=password,
+        profile={
+            "name": name.strip(),
+            "mode": mode or "beginner",
+            "onboarding_required": True,
+            "accepted_terms_at": timestamp(),
+            "email_verification_required": verification,
+        },
     )
+
+
+def replace_session(db, request, response, account, remember=False):
+    previous = request.cookies.get(cookie_name)
+    if previous and len(previous) <= 64:
+        db.execute(delete(LoginSession).where(LoginSession.token == digest(previous)))
+    issue_session(db, response, account, 30 * 86400 if remember else 86400, remember)
+
+
+@router.post("/register", status_code=201)
+def register(data: Registration, request: Request, response: Response):
+    rate_limit(request, "register", 30)
+    validate_password(data.password, data.email)
+    needs_verification = recovery_configured()
+    account = new_account(
+        data.email, data.name, hasher.hash(data.password), verification=needs_verification, mode=data.mode
+    )
+    token = secrets.token_urlsafe(32)
     try:
         with transaction(request.app.state.engine, write=True) as db:
             db.add(account)
             db.flush()
-            issue_session(db, response, account, 86400, False)
+            if needs_verification:
+                db.add(EmailVerification(account_id=account.id, token=digest(token), expires=timestamp() + 86400))
+            else:
+                replace_session(db, request, response, account)
     except IntegrityError as exc:
         raise HTTPException(409, "This email is already registered") from exc
+    if needs_verification:
+        deliver_verification(account.email, token)
+        return {"verification_required": True}
     return public_profile(account)
 
 
@@ -148,50 +190,22 @@ def login(data: Credentials, request: Request, response: Response):
     with transaction(request.app.state.engine, write=True) as db:
         account = db.scalar(select(Account).where(Account.email == data.email.casefold()).with_for_update())
         try:
-            hasher.verify(account.password if account else dummy_hash, data.password)
+            hasher.verify(account.password if account and account.password else dummy_hash, data.password)
         except VerificationError as exc:
             raise HTTPException(401, "Invalid email or password") from exc
-        if account is None:
+        if account is None or account.demo or account.password is None:
             raise HTTPException(401, "Invalid email or password")
-        if data.mode is not None:
+        if account.profile.get("email_verification_required"):
+            raise HTTPException(403, "Verify your email before signing in")
+        if data.mode is not None and not account.profile.get("onboarding_required"):
             select_mode(account, data.mode)
-        issue_session(db, response, account, 30 * 86400 if data.remember else 86400, data.remember)
+        replace_session(db, request, response, account, data.remember)
         return public_profile(account)
 
 
-@router.post("/demo")
-def demo(request: Request, response: Response, data: ModeSelection | None = None):
-    rate_limit(request, "demo", 30)
-    with transaction(request.app.state.engine, write=True) as db:
-        try:
-            existing = current(db, request, write=True)
-            if existing.demo:
-                if data and data.mode is not None:
-                    select_mode(existing, data.mode)
-                return public_profile(existing)
-            raise HTTPException(409, "Sign out before opening a separate demo")
-        except HTTPException as exc:
-            if exc.status_code != 401:
-                raise
-        expired = (
-            select(Account.id)
-            .where(Account.demo.is_(True))
-            .where(
-                ~select(LoginSession.token)
-                .where(LoginSession.account_id == Account.id, LoginSession.expires > timestamp())
-                .exists()
-            )
-        )
-        db.execute(delete(Account).where(Account.id.in_(expired)))
-        account = Account(
-            id=uuid4().hex,
-            demo=True,
-            profile={"name": "Demo analyst", "mode": (data.mode if data else None) or "professional"},
-        )
-        db.add(account)
-        db.flush()
-        issue_session(db, response, account, 8 * 3600, False)
-        return public_profile(account)
+@router.post("/demo", status_code=410)
+def demo():
+    raise HTTPException(410, "Guest access has ended. Create an account or sign in.")
 
 
 @router.get("/me")
@@ -201,7 +215,7 @@ def me(request: Request):
 
 
 def select_mode(account, mode: WorkspaceMode):
-    account.profile = {**account.profile, "mode": mode}
+    account.profile = {**account.profile, "mode": mode, "onboarding_required": False}
 
 
 @router.put("/mode")
@@ -217,15 +231,7 @@ def update_mode(data: ModeUpdate, request: Request):
 def update_profile(data: Profile, request: Request):
     with transaction(request.app.state.engine, write=True) as db:
         account = current(db, request, write=True)
-        has_orders = db.scalar(select(Fill.key).where(Fill.account_id == account.id).limit(1))
-        has_pending = db.scalar(
-            select(PaperIntent.key)
-            .where(PaperIntent.account_id == account.id, PaperIntent.status == "open")
-            .limit(1)
-        )
-        if has_orders is None and has_pending is None and not account.demo:
-            account.starting_cash = account.cash = data.starting_capital * 100
-        account.profile = data.model_dump()
+        account.profile = {**account.profile, **data.model_dump()}
         account.profile["starting_capital"] = account.starting_cash // 100
         return public_profile(account)
 
@@ -244,7 +250,7 @@ def delete_account(data: Credentials, request: Request, response: Response):
     rate_limit(request, "delete", 6)
     with transaction(request.app.state.engine, write=True) as db:
         account = current(db, request, write=True)
-        if account.demo or data.email.casefold() != account.email:
+        if not account.password or data.email.casefold() != account.email:
             raise HTTPException(403, "Confirm your current email and password")
         try:
             hasher.verify(account.password, data.password)
@@ -256,10 +262,12 @@ def delete_account(data: Credentials, request: Request, response: Response):
 
 @router.get("/integrations")
 def integrations():
+    from quantengine.oauth import oauth_config
+
     return {
-        "google": False,
-        "github": False,
-        "email_verification": False,
+        "google": oauth_config("google") is not None,
+        "github": oauth_config("github") is not None,
+        "email_verification": recovery_configured(),
         "password_reset": recovery_configured(),
         "two_factor": False,
     }
@@ -286,15 +294,19 @@ def recovery_configured():
 
 
 def send_recovery(email, token):
+    send_account_mail(email, "Reset your QuantEngine password", "reset-password", token, "30 minutes")
+
+
+def send_account_mail(email, subject, path, token, validity):
     host = os.environ["QUANTENGINE_SMTP_HOST"]
     sender = os.environ["QUANTENGINE_SMTP_FROM"]
     origin = os.environ["QUANTENGINE_PUBLIC_ORIGIN"].rstrip("/")
     message = EmailMessage()
-    message["From"], message["To"], message["Subject"] = sender, email, "Reset your QuantEngine password"
+    message["From"], message["To"], message["Subject"] = sender, email, subject
     message.set_content(
-        f"Use this link within 30 minutes to reset your QuantEngine password:\n"
-        f"{origin}/reset-password#token={token}\n"
-        "If you did not request a reset, you can ignore this message."
+        f"{subject} using this link within {validity}.\n"
+        f"{origin}/{path}#token={token}\n"
+        "If you did not request this change, you can ignore this message."
     )
     with smtplib.SMTP_SSL(
         host, int(os.getenv("QUANTENGINE_SMTP_PORT", "465")), timeout=8, context=ssl.create_default_context()
@@ -343,9 +355,77 @@ def reset_password(data: RecoveryPassword, request: Request, response: Response)
         token = db.get(PasswordReset, hashed)
         if token is None or token.expires <= timestamp() or account is None:
             raise HTTPException(400, "This reset link has expired or has already been used")
-        if data.password.casefold() in account.email.casefold():
-            raise HTTPException(422, "Choose a password that does not use your email address")
+        validate_password(data.password, account.email)
         account.password = hasher.hash(data.password)
         db.execute(delete(PasswordReset).where(PasswordReset.account_id == account.id))
         db.execute(delete(LoginSession).where(LoginSession.account_id == account.id))
     response.delete_cookie(cookie_name, path="/", secure=os.getenv("QUANTENGINE_SECURE_COOKIE") == "1")
+
+
+def deliver_verification(email, token):
+    try:
+        send_account_mail(email, "Verify your QuantEngine email", "verify-email", token, "24 hours")
+    except (OSError, smtplib.SMTPException, ValueError, KeyError):
+        pass
+
+
+class VerificationToken(BaseModel):
+    token: str = Field(pattern=r"^[a-zA-Z0-9_-]{43}$")
+
+
+@router.post("/verification/resend", status_code=202)
+def resend_verification(data: RecoveryEmail, request: Request):
+    rate_limit(request, "verification-resend", 6)
+    if not recovery_configured():
+        raise HTTPException(503, "Verification email is not configured")
+    token = secrets.token_urlsafe(32)
+    target = None
+    with transaction(request.app.state.engine, write=True) as db:
+        account = db.scalar(select(Account).where(Account.email == data.email.casefold()).with_for_update())
+        if account and account.profile.get("email_verification_required"):
+            target = account.email
+            db.merge(EmailVerification(account_id=account.id, token=digest(token), expires=timestamp() + 86400))
+    if target:
+        deliver_verification(target, token)
+    return {"message": "If verification is required, a new link will be sent."}
+
+
+@router.post("/verification/confirm", status_code=204)
+def verify_email(data: VerificationToken, request: Request):
+    rate_limit(request, "verification-confirm", 15)
+    with transaction(request.app.state.engine, write=True) as db:
+        hashed = digest(data.token)
+        owner = db.scalar(select(EmailVerification.account_id).where(EmailVerification.token == hashed))
+        account = find_account(db, owner, write=True) if owner else None
+        verification = db.get(EmailVerification, owner) if owner else None
+        if not account or not verification or verification.token != hashed or verification.expires <= timestamp():
+            raise HTTPException(400, "This verification link has expired or has already been used")
+        account.profile = {
+            **account.profile,
+            "email_verification_required": False,
+            "email_verified_at": timestamp(),
+        }
+        db.delete(verification)
+
+
+class PasswordChange(BaseModel):
+    current: str = Field(min_length=1, max_length=128)
+    password: str = Field(min_length=12, max_length=128)
+
+
+@router.post("/password/change", status_code=204)
+def change_password(data: PasswordChange, request: Request, response: Response):
+    rate_limit(request, "password-change", 8)
+    with transaction(request.app.state.engine, write=True) as db:
+        account = current(db, request, write=True)
+        try:
+            hasher.verify(account.password or dummy_hash, data.current)
+        except VerificationError as exc:
+            raise HTTPException(403, "The current password is incorrect") from exc
+        if not account.password:
+            raise HTTPException(403, "Use email recovery to set a password for this account")
+        validate_password(data.password, account.email)
+        account.password = hasher.hash(data.password)
+        db.execute(delete(PasswordReset).where(PasswordReset.account_id == account.id))
+        db.execute(delete(LoginSession).where(LoginSession.account_id == account.id))
+        issue_session(db, response, account, 86400, False)

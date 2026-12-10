@@ -2,13 +2,13 @@
 
 ## Current release
 
-- The landing page opens every advertised feature through a corresponding workspace route. Logged-out visitors can open a demo and remain on that feature. Registration and sign-in redirect to the dashboard.
+- The site opens at sign-in or the active personal dashboard. The former landing page remains available as the authenticated Platform overview. New accounts select their experience during onboarding.
 - PostgreSQL and SQLite migrations preserve the existing user, session, position and fill tables. The new migrations add conditional orders, the synthetic clock, password reset tokens and model evaluation history.
 - The dashboard shows Nifty 50 daily candles, market observations, watchlist, positions, portfolio P&L, fills and trading research links. The Academy includes persistent quizzes and interactive chart examples.
 - Ten executable strategy rules use chronological holdouts and explicit costs. Pre-trade reports explain the matching rule, historical metrics and reasons for withholding a recommendation. A synthetic practice draft transfers to the editable calculator and requires confirmation in the paper ticket.
 - The scanner supports trend, volume, momentum, breakout and relative strength, with horizon, regime, liquidity and volatility filters. The validated-strategies filter returns no matches without independent evidence.
 - The model page runs logistic regression and CPU XGBoost with purged chronological train/calibration/test periods, a prevalence baseline and persistent evaluation metrics. Forecast probabilities remain withheld pending independent forward validation.
-- Paper orders support market, limit, stop, target and stop/target brackets, with cancellation, cash and share reservations, and idempotent processing. Wallet figures reconcile to immutable fills. The demo and registered accounts are isolated.
+- Paper orders support market, limit, stop, target and stop/target brackets, with cancellation, cash and share reservations, and idempotent processing. Wallet figures reconcile to immutable fills. Paper trading records and wallets are isolated per registered account.
 - Optional SMTP recovery and private Upstox data are wired to environment configuration. Historical CSV and synthetic data continue to work without external credentials.
 
 ## Verification and constraints
@@ -28,7 +28,7 @@ Public actionable trade recommendations, unvalidated probability releases, real-
 
 ## Beginner and Professional modes
 
-- Clickable landing mode cards persist the selected mode through sign-in or registration. Both offer isolated guest entry, and signed-in users open the selected dashboard directly.
+- Clickable landing mode cards persist the selected mode through sign-in or registration. The cards are available from the authenticated Platform overview, and signed-in users open the selected dashboard directly.
 - The Beginner dashboard shows learning progress and resumes the next lesson, with a getting-started guide, plain-language analytics and guided paper trading. The Professional dashboard adds direct routes to strategy verification, audited trade calculations and model diagnostics.
 - Header and sidebar selectors update only the account's saved workspace mode. They reuse the existing session, wallet, watchlist, trades, portfolio, provider selection and learning records.
 - Protected feature links preserve their intended destination through authentication. Both modes use the same validated backend and continue withholding unvalidated forecasts. Authorized live prices and independently validated trade probabilities remain subject to the existing data and evidence requirements.
@@ -38,4 +38,12 @@ Public actionable trade recommendations, unvalidated probability releases, real-
 - Both workspace modes share Live Market, including exchange status, index levels, observed gainers and losers, sector coverage, licensed news, freshness timestamps, and daily hypothetical strategy research.
 - Dedicated PostgreSQL-backed worker uses Upstox exchange timings and holidays, V3 binary WebSocket frames, bounded reconnect backoff, and a read-only Analytics Token. It keeps quote timestamps through reconnects and never publishes stale, historical, or synthetic data as live.
 - Daily completed candles drive strategy-rule alerts, audited hypothetical trade levels, model drift checks, and gated prospective records. Accuracy remains empty until enough completed candles exist to resolve recorded trials. Current probabilities remain withheld pending independent evidence.
-- The expanded catalogue records verified Nifty 50, Nifty 100, and Nifty 500 memberships where constituent files and identifiers are available. Compose includes an opt-in persistent worker; the live feed and all associated observations remain owner-only. The public demo and virtual order engine remain separate.
+- The expanded catalogue records verified Nifty 50, Nifty 100, and Nifty 500 memberships where constituent files and identifiers are available. Compose includes an opt-in persistent worker; the live feed and all associated observations remain owner-only. The synthetic dataset and virtual order engine are available to signed-in users.
+
+
+## Mandatory authentication
+
+- Server-rendered page checks and API dependencies require a registered session. Legacy guest cookies are rejected. Logout revokes the server session and clears the browser’s workspace state.
+- New accounts accept terms and select Beginner or Professional mode. Wallet initialization is fixed at ₹1,00,000 for new accounts. Existing balances, data, and mode preferences are preserved.
+- The profile menu includes account details, mode switching, password change, and logout. Strategy presets and new model evaluation histories are scoped per account.
+- Email verification and recovery use configured SMTP. Google and GitHub use verified identities and a one-time browser-bound authorization flow with PKCE when their backend credentials are set. Live SMTP delivery and third-party OAuth providers still require deployment configuration and a live acceptance check.

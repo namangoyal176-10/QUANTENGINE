@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowRight, BookOpen, Check, Pause, Play, SkipForward, Wallet as WalletIcon } from "lucide-react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { endBrowserSession } from "./session-boundary";
 import { api, inr, type Candle, type Fill, type PaperOrder, type Profile, type Session, type Wallet } from "./api";
 import { MarketChart } from "./chart";
 import { Load, PageHeading, SymbolSelect } from "./market";
@@ -214,7 +214,6 @@ export function Replay({ symbol, setSymbol }: { symbol: string; setSymbol: (valu
 
 export function SettingsPage({ session }: { session: Session }) {
   const client = useQueryClient();
-  const router = useRouter();
   const p = session.profile;
   const [profile, setProfile] = useState<Profile>({ name: p.name ?? "", objective: p.objective ?? "", interests: p.interests ?? "",
     experience: p.experience ?? "new", style: p.style ?? "exploring", mode: p.mode ?? "beginner", risk_pct: p.risk_pct ?? 1,
@@ -236,7 +235,7 @@ export function SettingsPage({ session }: { session: Session }) {
     event.preventDefault();
     if (!window.confirm("Permanently delete the account, paper history and learning progress?")) return;
     setBusy(true); setError(null);
-    try { await api("/auth/me", "DELETE", { email: session.email, password }); client.clear(); router.push("/"); }
+    try { await api("/auth/me", "DELETE", { email: session.email, password }); client.clear(); endBrowserSession(); }
     catch (error) { setError(error as Error); } finally { setBusy(false); }
   }
   return <><PageHeading title={p.objective ? "Workspace settings" : "Set up your workspace"} subtitle="Save your learning preferences and simulated risk assumptions." />
@@ -249,10 +248,42 @@ export function SettingsPage({ session }: { session: Session }) {
       <label>Preferred workspace mode<select value={profile.mode} onChange={event => setProfile({ ...profile, mode: event.target.value as Profile["mode"] })}><option value="beginner">Beginner</option><option value="professional">Professional</option></select></label>
       <label>Trading style<select value={profile.style} onChange={event => setProfile({ ...profile, style: event.target.value })}><option value="exploring">Exploring</option><option value="swing">Swing</option><option value="position">Position</option></select></label>
       <label>Preferred market<select value={profile.market} onChange={event => setProfile({ ...profile, market: event.target.value })}><option>NSE cash equities</option></select></label>
-      <label>Starting virtual capital (₹)<input type="number" min="1000" max="10000000" disabled={session.demo} required value={profile.starting_capital} onChange={event => setProfile({ ...profile, starting_capital: Number(event.target.value) })} /></label>
+      <label>Starting virtual capital (₹)<input type="number" min="1000" max="10000000" disabled={session.demo} readOnly value={profile.starting_capital} /></label>
       <label>Research risk budget (%)<input type="number" min=".01" max="10" step=".01" required value={profile.risk_pct} onChange={event => setProfile({ ...profile, risk_pct: Number(event.target.value) })} /></label>
     </div><label className="checkbox"><input type="checkbox" checked={profile.notifications} onChange={event => setProfile({ ...profile, notifications: event.target.checked })} /> Save preference for future alerts</label><div><button className="button primary" disabled={busy}>Save preferences</button></div>{success && <p className="positive" role="status">{success}</p>}</form>
-    {!session.demo && <form className="panel inset stack top-gap" onSubmit={deleteAccount}><h2>Delete account</h2><p className="muted">Account deletion removes the workspace, paper trades and learning progress.</p><label>Current password<input required type="password" autoComplete="current-password" value={password} onChange={event => setPassword(event.target.value)} /></label><div><button className="button destructive" disabled={busy}>Delete my account</button></div></form>}
+    <PasswordSettings enabled={session.password_enabled} />
+    {session.password_enabled && <form className="panel inset stack top-gap" onSubmit={deleteAccount}><h2>Delete account</h2><p className="muted">Account deletion removes the workspace, paper trades and learning progress.</p><label>Current password<input required type="password" autoComplete="current-password" value={password} onChange={event => setPassword(event.target.value)} /></label><div><button className="button destructive" disabled={busy}>Delete my account</button></div></form>}
     <Load error={error} />
   </>;
+}
+
+
+function PasswordSettings({ enabled }: { enabled: boolean }) {
+  const [current, setCurrent] = useState("");
+  const [password, setPassword] = useState("");
+  const [confirm, setConfirm] = useState("");
+  const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  async function change(event: FormEvent) {
+    event.preventDefault(); setError(""); setMessage("");
+    if (password !== confirm) { setError("Passwords must match"); return; }
+    setBusy(true);
+    try {
+      await api("/auth/password/change", "POST", { current, password });
+      setCurrent(""); setPassword(""); setConfirm("");
+      setMessage("Password updated. Other sessions were signed out.");
+    } catch (failure) { setError((failure as Error).message); }
+    finally { setBusy(false); }
+  }
+  return <section id="change-password" className="panel inset top-gap"><h2>Change password</h2>
+    {enabled ? <form className="stack" onSubmit={change}>
+      <label>Current password<input required type="password" autoComplete="current-password" value={current} onChange={event => setCurrent(event.target.value)} /></label>
+      <label>New password<input required minLength={12} type="password" autoComplete="new-password" value={password} onChange={event => setPassword(event.target.value)} /></label>
+      <label>Confirm new password<input required minLength={12} type="password" autoComplete="new-password" value={confirm} onChange={event => setConfirm(event.target.value)} /></label>
+      <div><button className="button secondary" disabled={busy}>{busy ? "Updating…" : "Update password"}</button></div>
+      {message && <p role="status" className="positive">{message}</p>}
+      {error && <p role="alert" className="error">{error}</p>}
+    </form> : <p className="muted">This workspace uses social sign-in. You can set a password through <Link href="/forgot-password">email recovery</Link> where configured.</p>}
+  </section>;
 }

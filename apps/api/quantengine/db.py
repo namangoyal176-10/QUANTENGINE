@@ -189,3 +189,34 @@ class LiveMarketState(Base):
     channel: Mapped[str] = mapped_column(String(20), primary_key=True)
     payload: Mapped[dict] = mapped_column(JSON)
     updated: Mapped[int] = mapped_column(BigInteger)
+
+
+class EmailVerification(Base):
+    __tablename__ = "email_verifications"
+    account_id: Mapped[str] = mapped_column(ForeignKey("accounts.id", ondelete="CASCADE"), primary_key=True)
+    token: Mapped[str] = mapped_column(String(64), unique=True)
+    expires: Mapped[int] = mapped_column(BigInteger)
+
+
+class OAuthIdentity(Base):
+    __tablename__ = "oauth_identities"
+    provider: Mapped[str] = mapped_column(String(12), primary_key=True)
+    subject: Mapped[str] = mapped_column(String(255), primary_key=True)
+    account_id: Mapped[str] = mapped_column(ForeignKey("accounts.id", ondelete="CASCADE"), index=True)
+
+
+class OAuthAttempt(Base):
+    __tablename__ = "oauth_attempts"
+    state: Mapped[str] = mapped_column(String(64), primary_key=True)
+    provider: Mapped[str] = mapped_column(String(12))
+    verifier: Mapped[str] = mapped_column(String(64))
+    expires: Mapped[int] = mapped_column(BigInteger)
+
+
+class SavedStrategy(Base):
+    __tablename__ = "saved_strategies"
+    account_id: Mapped[str] = mapped_column(ForeignKey("accounts.id", ondelete="CASCADE"), primary_key=True)
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    name: Mapped[str] = mapped_column(String(80))
+    parameters: Mapped[dict] = mapped_column(JSON)
+    created: Mapped[int] = mapped_column(BigInteger)
