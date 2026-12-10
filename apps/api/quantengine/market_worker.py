@@ -234,7 +234,16 @@ def daily_research(database, owner, completed, cutoff, items, symbols, previous)
         if len(rows) >= 100:
             rules = [rule for rule in rule_names if signal(rule, rows[-250:], 20)]
         model_rows = benchmark if symbol != "NIFTY50" else ()
-        report = prediction.evaluate(rows, 5, version, "upstox", "logistic", model_rows)
+        report = (
+            prediction.evaluate(rows, 5, version, "upstox", "logistic", model_rows)
+            if symbol != "SENSEX"
+            else {
+                "validation": None,
+                "reason": "The daily model covers NSE instruments",
+                "status": "INSUFFICIENT PREDICTIVE EVIDENCE",
+                "algorithm": "logistic",
+            }
+        )
         validated = report["validation"] or {}
         with transaction(database, write=True) as db:
             if not find_account(db, owner, write=True):
@@ -279,6 +288,21 @@ def daily_research(database, owner, completed, cutoff, items, symbols, previous)
     }
 
 
+def fetch_news():
+    articles = {}
+    available = False
+    for symbol in ("NIFTY50", "RELIANCE", "INFY", "TCS"):
+        try:
+            headlines = upstox.headlines(symbol)
+            available = True
+            articles.update({item["url"]: item for item in headlines})
+        except (LookupError, TypeError):
+            continue
+    if not available:
+        raise LookupError("Upstox headlines are unavailable")
+    return sorted(articles.values(), key=lambda item: item["as_of"], reverse=True)[:12]
+
+
 def synchronize(database, owner, stop):
     states = live_state.load(database, owner, "daily", "metadata", "news")
     while not stop.is_set():
@@ -301,9 +325,10 @@ def synchronize(database, owner, stop):
                     live_state.save(database, owner, "metadata", states["metadata"])
                 except LookupError:
                     LOG.warning("Instrument master refresh failed. Keeping the last successful catalogue.")
-            if states.get("news", {}).get("slot") != int(now.timestamp()) // 900:
+            recent_news = states.get("news", {})
+            if recent_news.get("slot") != int(now.timestamp()) // 900 or not recent_news.get("items"):
                 try:
-                    news = upstox.headlines("NIFTY50")
+                    news = fetch_news()
                     states["news"] = {"items": news, "slot": int(now.timestamp()) // 900}
                     live_state.save(database, owner, "news", states["news"])
                 except (LookupError, TypeError):
@@ -311,6 +336,11 @@ def synchronize(database, owner, stop):
             completed, cutoff = session_bounds(now, today)
             if completed:
                 instruments, symbols = instrument_map(database, owner)
+                bse_slots = today["BSE"]["slots"]
+                if completed < day or (
+                    bse_slots and now >= datetime.fromisoformat(bse_slots[-1]["closes"]) + timedelta(minutes=15)
+                ):
+                    symbols.append("SENSEX")
                 daily = states.get("daily", {})
                 updated = daily_research(database, owner, completed, cutoff, instruments, symbols, daily)
                 if updated != daily:

@@ -68,6 +68,12 @@ def observations(feed):
     return result
 
 
+def observation_date(value):
+    if "T" in value:
+        return datetime.fromisoformat(value).astimezone(market_data.EXCHANGE_TIMEZONE).date().isoformat()
+    return value
+
+
 def ranked(rows, *, timestamp, session):
     eligible = [
         {"symbol": symbol, **row}
@@ -75,12 +81,7 @@ def ranked(rows, *, timestamp, session):
         if row["kind"] == "equity"
         and row["change"] is not None
         and row["classification"] != "Disconnected"
-        and (
-            datetime.fromisoformat(row["as_of"]).astimezone(market_data.EXCHANGE_TIMEZONE).date().isoformat()
-            if "T" in row["as_of"]
-            else row["as_of"]
-        )
-        == timestamp
+        and observation_date(row["as_of"]) == timestamp
         and (session != "open" or row["classification"] != "Historical Data")
     ]
     sectors = defaultdict(list)
@@ -117,10 +118,11 @@ def dashboard(request: Request, mode: Mode = "synthetic"):
         )
         current_session = live_market.phase(calendar, "NSE", now)
         current_quotes = stream.get("quotes", {})
+        visible_symbols = set(current_quotes) | {item["symbol"] for item in daily.get("research", [])}
         with transaction(engine) as db:
             instruments = {
                 row.symbol: {"name": row.name, "sector": row.sector, "kind": row.kind}
-                for row in db.scalars(select(MarketInstrument).where(MarketInstrument.symbol.in_(current_quotes)))
+                for row in db.scalars(select(MarketInstrument).where(MarketInstrument.symbol.in_(visible_symbols)))
             }
         for symbol, item in current_quotes.items():
             fallback = live_market.BENCHMARKS.get(symbol, (symbol, None))[0]
@@ -136,8 +138,8 @@ def dashboard(request: Request, mode: Mode = "synthetic"):
         if current_session != "open":
             for item in daily.get("research", []):
                 symbol = item["symbol"]
-                stamp = quotes.get(symbol, {}).get("as_of", "")[:10]
-                if stamp >= daily["as_of"]:
+                stamp = observation_date(quotes.get(symbol, {}).get("as_of", ""))
+                if stamp > daily["as_of"]:
                     continue
                 name = live_market.BENCHMARKS.get(symbol, (symbol, None))[0]
                 info = instruments.get(
@@ -164,13 +166,7 @@ def dashboard(request: Request, mode: Mode = "synthetic"):
         quotes = observations(Feed(request, mode))
         data_status = "Demo Data" if mode == "synthetic" else "Historical Data"
     observation = max(
-        (
-            datetime.fromisoformat(row["as_of"]).astimezone(market_data.EXCHANGE_TIMEZONE).date().isoformat()
-            if "T" in row["as_of"]
-            else row["as_of"]
-            for row in quotes.values()
-            if row["classification"] != "Disconnected"
-        ),
+        (observation_date(row["as_of"]) for row in quotes.values() if row["classification"] != "Disconnected"),
         default=None,
     )
     return {

@@ -112,7 +112,8 @@ def _daily(instrument_key, token, end, _cache_window):
             raise ValueError("insufficient or duplicate candles")
     except (KeyError, ValueError, TypeError, OverflowError) as exc:
         raise LookupError("Upstox daily candles are missing or failed validation") from exc
-    return tuple(rows), "Upstox NSE daily candles", hashlib.sha256(repr(rows).encode()).hexdigest()[:16]
+    exchange = instrument_key.split("_", 1)[0]
+    return tuple(rows), f"Upstox {exchange} daily candles", hashlib.sha256(repr(rows).encode()).hexdigest()[:16]
 
 
 def history(symbol, *, instrument_key=None, refresh=False, completed_through=None):
