@@ -1,0 +1,42 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: quantengine
+      POSTGRES_PASSWORD: ${QUANTENGINE_POSTGRES_PASSWORD:?Set QUANTENGINE_POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: quantengine
+    volumes:
+      - quantengine_db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "quantengine", "-d", "quantengine"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+  api:
+    build:
+      context: .
+      dockerfile: infrastructure/api.Dockerfile
+    environment:
+      QUANTENGINE_DATABASE_URL: postgresql+psycopg://quantengine:${QUANTENGINE_POSTGRES_PASSWORD}@db/quantengine
+      QUANTENGINE_ORIGINS: http://localhost:3000,http://127.0.0.1:3000
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8001:8001"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8001/health')"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+  web:
+    build:
+      context: .
+      dockerfile: infrastructure/web.Dockerfile
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:3000:3000"
+volumes:
+  quantengine_db:

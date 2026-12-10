@@ -1,0 +1,76 @@
+"use client";
+
+import { useState } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { ArrowDownRight, ArrowRight, BookOpen, CandlestickChart, FlaskConical, Layers3, ShieldCheck, Target, Wallet } from "lucide-react";
+import { api, ApiError, inr, pct, type Session, type Stock } from "./api";
+import { MarketChart } from "./chart";
+import { Brand } from "./brand";
+
+export function DemoButton({ label = "Explore demo" }: { label?: string }) {
+  const router = useRouter();
+  const client = useQueryClient();
+  const [status, setStatus] = useState("");
+  const [busy, setBusy] = useState(false);
+  async function open() {
+    setStatus(""); setBusy(true);
+    try {
+      const session = await api<Session>("/auth/demo", "POST");
+      client.clear();
+      client.setQueryData(["session"], session);
+      router.push("/terminal");
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 409) router.push("/terminal");
+      else setStatus(error instanceof Error ? error.message : "Demo could not open");
+    } finally { setBusy(false); }
+  }
+  return <div><button className="button primary" disabled={busy} onClick={open}>{busy ? "Opening…" : label}<ArrowRight size={17} /></button>
+    {status && <p role="alert" className="error">{status}</p>}</div>;
+}
+
+const capabilities = [
+  { icon: CandlestickChart, title: "Market intelligence", body: "Explore candle history, market regimes and technical indicators with the source in view." },
+  { icon: Target, title: "Pre-trade intelligence", body: "Test your entry, stop, costs and position size before you commit to a hypothetical decision." },
+  { icon: FlaskConical, title: "Strategy verification", body: "Compare rules against a chronological holdout and see where evidence falls short." },
+  { icon: BookOpen, title: "Trading Academy", body: "Build market fluency through short lessons, exercises and scored quizzes." },
+  { icon: Wallet, title: "Paper trading", body: "Practice with ₹1,00,000 in virtual cash and reconcile every simulated fill." },
+  { icon: Layers3, title: "Model evaluation", body: "Inspect calibration, Brier scores and baseline comparisons by forecast horizon." },
+];
+
+export function Landing() {
+  const [range, setRange] = useState(60);
+  const query = useQuery({ queryKey: ["landing", range], queryFn: () => api<Stock>(`/stocks/NIFTY50?limit=${range}`) });
+  const stock = query.data;
+  return <main>
+    <header className="public-header"><div className="public-nav"><Brand />
+      <nav aria-label="Main"><a href="#features">Platform</a><Link href="/methodology">Methodology</Link></nav>
+      <div className="nav-actions"><Link className="text-link" href="/login">Sign in</Link><Link className="button secondary" href="/register">Create account</Link></div>
+    </div></header>
+    <section className="hero">
+      <div className="hero-copy"><div className="eyebrow"><span className="status-dot" /> Quantitative market research</div>
+        <h1>Understand the market <em>before you enter it.</em></h1>
+        <p>Research Indian equities, verify trading strategies and practice decisions in a single quantitative workspace.</p>
+        <div className="hero-actions"><DemoButton /><a className="button quiet" href="#features">Explore the platform <ArrowDownRight size={17} /></a></div>
+        <div className="hero-note"><ShieldCheck size={15} /> Education, research and simulated execution</div>
+      </div>
+      <div className="hero-visual panel">
+        <div className="panel-header"><div className="instrument-mark"><CandlestickChart size={18} /></div><div><strong>Nifty 50</strong><div className="muted small">NSE benchmark · Daily candles</div></div><span className="pill">Synthetic data</span></div>
+        <div className="quote-line"><div><strong>{inr(stock?.close)}</strong><span className={Number(stock?.change) < 0 ? "negative" : "positive"}>{pct(stock?.change)}</span></div>
+          <div className="segments" aria-label="Chart range">{[20, 60, 120].map(size => <button key={size} className={range === size ? "selected" : ""} onClick={() => setRange(size)}>{size}D</button>)}</div>
+        </div>
+        {query.error && <p className="error inset" role="alert">{query.error.message}</p>}
+        {query.isPending && <div className="skeleton" style={{ height: 285 }} />}
+        {stock && <MarketChart candles={stock.candles} height={285} />}
+        <div className="chart-footer"><span><span className="status-dot" /> Deterministic demo series</span><span>{stock?.data.as_of ?? "Daily OHLCV"}</span></div>
+      </div>
+    </section>
+    <section className="feature-section" id="features"><div className="section-title"><p className="eyebrow">THE PLATFORM</p><h2>A workspace for the whole research process</h2></div>
+      <div className="feature-grid">{capabilities.map(({ icon: Icon, title, body }) => <article className="panel feature" key={title}><Icon size={21} /><h3>{title}</h3><p>{body}</p></article>)}</div>
+    </section>
+    <section className="feature-section mode-section"><div className="panel feature"><h3>Beginner mode</h3><p>Start with guided lessons, plain-language explanations and virtual practice.</p></div>
+      <div className="panel feature"><h3>Professional mode</h3><p>Inspect indicators, execution assumptions, out-of-sample metrics and calculation inputs.</p></div></section>
+    <footer className="footer"><Brand /><span>© 2026 QuantEngine AI</span><nav aria-label="Information"><Link href="/about">About</Link><Link href="/methodology">Methodology</Link><Link href="/privacy">Privacy</Link><Link href="/risk">Risk disclosures</Link></nav></footer>
+  </main>;
+}
