@@ -12,11 +12,15 @@ export function VerifyEmail() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   useEffect(() => {
-    const value = new URLSearchParams(window.location.hash.slice(1)).get("token") ?? "";
-    if (value) {
-      queueMicrotask(() => setToken(value));
-      window.history.replaceState(window.history.state, "", "/verify-email");
+    function readLink() {
+      const value = new URLSearchParams(window.location.hash.slice(1)).get("token") ?? "";
+      if (!/^[a-zA-Z0-9_-]{43}$/.test(value)) return;
+      window.history.replaceState(window.history.state, "", window.location.pathname);
+      queueMicrotask(() => { setToken(value); setMessage(""); setError(""); });
     }
+    readLink();
+    window.addEventListener("hashchange", readLink);
+    return () => window.removeEventListener("hashchange", readLink);
   }, []);
   async function submit(event: FormEvent) {
     event.preventDefault(); setBusy(true); setError("");

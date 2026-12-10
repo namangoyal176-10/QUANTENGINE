@@ -26,9 +26,20 @@ export function Recovery({ reset }: { reset: boolean }) {
 
   useEffect(() => {
     if (!reset) return;
-    const code = new URLSearchParams(window.location.hash.slice(1)).get("token") ?? "";
-    if (window.location.hash) window.history.replaceState(window.history.state, "", window.location.pathname);
-    queueMicrotask(() => setToken(previous => previous ?? (/^[a-zA-Z0-9_-]{43}$/.test(code) ? code : "")));
+    function readLink() {
+      const code = new URLSearchParams(window.location.hash.slice(1)).get("token") ?? "";
+      if (window.location.hash) window.history.replaceState(window.history.state, "", window.location.pathname);
+      queueMicrotask(() => {
+        if (/^[a-zA-Z0-9_-]{43}$/.test(code)) {
+          setToken(code);
+          setMessage("");
+          setError("");
+        } else setToken(previous => previous ?? "");
+      });
+    }
+    readLink();
+    window.addEventListener("hashchange", readLink);
+    return () => window.removeEventListener("hashchange", readLink);
   }, [reset]);
 
   async function submit(event: FormEvent) {
