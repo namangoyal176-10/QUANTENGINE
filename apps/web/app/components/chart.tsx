@@ -8,8 +8,8 @@ export type Curve = { name: string; points: { date: string; value: number }[] };
 const chartTime = (value: string) => (value.includes("T") ? Date.parse(value) / 1000 : value) as Time;
 const colors = ["#43e8b1", "#8fa5ff", "#f4bd67", "#fa788b", "#67cff4", "#f499d9", "#bdd273"];
 
-export function MarketChart({ candles, curves, height = 335, label = "Daily candlestick and volume chart" }:
-  { candles?: Candle[]; curves?: Curve[]; height?: number; label?: string }) {
+export function MarketChart({ candles, curves, height = 335, simple = false, label = "Daily candlestick and volume chart" }:
+  { candles?: Candle[]; curves?: Curve[]; height?: number; simple?: boolean; label?: string }) {
   const ref = useRef<HTMLDivElement>(null);
   const id = useId();
   useEffect(() => {
@@ -27,14 +27,16 @@ export function MarketChart({ candles, curves, height = 335, label = "Daily cand
       const prices = chart.addSeries(CandlestickSeries, {
         upColor: "#46d9aa", downColor: "#f27588", borderVisible: false, wickUpColor: "#46d9aa", wickDownColor: "#f27588",
       });
-      prices.priceScale().applyOptions({ scaleMargins: { top: 0.1, bottom: 0.2 } });
+      prices.priceScale().applyOptions({ scaleMargins: { top: 0.1, bottom: simple ? 0.12 : 0.2 } });
       prices.setData(candles.map(({ date, ...candle }) => ({ time: chartTime(date), ...candle })));
-      const volumes = chart.addSeries(HistogramSeries, {
-        priceScaleId: "", priceFormat: { type: "volume" }, lastValueVisible: false, priceLineVisible: false,
-      });
-      volumes.priceScale().applyOptions({ scaleMargins: { top: 0.84, bottom: 0 } });
-      volumes.setData(candles.map(row => ({ time: chartTime(row.date), value: row.volume,
-        color: row.close >= row.open ? "#276b62" : "#743c55" })));
+      if (!simple) {
+        const volumes = chart.addSeries(HistogramSeries, {
+          priceScaleId: "", priceFormat: { type: "volume" }, lastValueVisible: false, priceLineVisible: false,
+        });
+        volumes.priceScale().applyOptions({ scaleMargins: { top: 0.84, bottom: 0 } });
+        volumes.setData(candles.map(row => ({ time: chartTime(row.date), value: row.volume,
+          color: row.close >= row.open ? "#276b62" : "#743c55" })));
+      }
     }
     curves?.forEach((curve, index) => {
       const line = chart.addSeries(LineSeries, { title: curve.name, color: colors[index % colors.length], lineWidth: 2 });
@@ -42,7 +44,7 @@ export function MarketChart({ candles, curves, height = 335, label = "Daily cand
     });
     chart.timeScale().fitContent();
     return () => chart.remove();
-  }, [candles, curves, height]);
+  }, [candles, curves, height, simple]);
 
   return <div className="chart" role="img" aria-labelledby={id} style={{ minHeight: height }}>
     <span className="sr-only" id={id}>{label}</span><div ref={ref} style={{ height }} />

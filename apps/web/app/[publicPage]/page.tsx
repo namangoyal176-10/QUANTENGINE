@@ -4,6 +4,7 @@ import { AuthForm } from "../components/auth";
 import { Methodology } from "../components/methodology";
 import { Recovery } from "../components/recovery";
 import { Brand } from "../components/brand";
+import { dashboardPath, terminalDestination, workspaceMode } from "../components/navigation";
 import { DemoButton } from "../components/landing";
 
 const content: Record<string, [string, string[]]> = {
@@ -16,12 +17,18 @@ const content: Record<string, [string, string[]]> = {
     "Demo activity is isolated and expires. Registered users can delete their workspace from Settings. No broker credentials are collected."]],
   "verify-email": ["Email verification", ["Email verification is unavailable in this environment. Local account registration uses password authentication."]],
 };
-export default async function Page({ params }: { params: Promise<{ publicPage: string }> }) {
+export default async function Page({ params, searchParams }: {
+  params: Promise<{ publicPage: string }>;
+  searchParams: Promise<{ mode?: string | string[]; next?: string | string[] }>;
+}) {
   const { publicPage } = await params;
   if (publicPage === "forgot-password" || publicPage === "reset-password") return <Recovery reset={publicPage === "reset-password"} />;
-  if (publicPage === "login" || publicPage === "register") return <AuthForm signup={publicPage === "register"} />;
+  if (publicPage === "login" || publicPage === "register") {
+    const query = await searchParams;
+    return <AuthForm signup={publicPage === "register"} mode={workspaceMode(query.mode)} destination={terminalDestination(query.next)} />;
+  }
   if (publicPage === "methodology") return <Methodology />;
-  if (publicPage === "demo") return <main className="auth-wrap"><Brand /><div className="panel auth-card"><h1>Explore the demo</h1><p className="muted">Open an isolated workspace with ₹1,00,000 virtual capital and synthetic market data.</p><DemoButton /></div></main>;
+  if (publicPage === "demo") return <main className="auth-wrap"><Brand /><div className="panel auth-card"><h1>Explore the demo</h1><p className="muted">Open an isolated workspace with ₹1,00,000 virtual capital and synthetic market data.</p><DemoButton /><DemoButton mode="beginner" label="Try Beginner Demo" destination={dashboardPath("beginner")} /><DemoButton mode="professional" label="Try Professional Demo" destination={dashboardPath("professional")} /></div></main>;
   const entry = content[publicPage];
   if (!entry) notFound();
   return <main><header className="public-header"><div className="public-nav"><Brand /><Link className="button secondary" href="/">Return home</Link></div></header>

@@ -3,7 +3,7 @@
 import { useDeferredValue, useState } from "react";
 import Link from "next/link";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Activity, ArrowDownRight, ArrowRight, ArrowUpRight, BookOpen, CandlestickChart, Coins, Star, Target } from "lucide-react";
+import { Activity, ArrowDownRight, ArrowRight, ArrowUpRight, BookOpen, Calculator, CandlestickChart, Coins, FlaskConical, Star, Target } from "lucide-react";
 import { api, inr, number, pct, type Headline, type Quote, type Stock, type Wallet } from "./api";
 import { MarketChart } from "./chart";
 import type { Catalogue } from "./data-settings";
@@ -50,7 +50,7 @@ function Change({ change }: { change: number }) {
   return <span className={change < 0 ? "negative movement" : "positive movement"}>{change < 0 ? <ArrowDownRight size={15} /> : <ArrowUpRight size={15} />}{pct(change)}</span>;
 }
 
-export function Dashboard({ name, mode, openMarket }: { name: string; mode: string; openMarket: (symbol: string) => void }) {
+export function Dashboard({ name, mode, openMarket, switchToDemo }: { name: string; mode: string; openMarket: (symbol: string) => void; switchToDemo: () => void }) {
   const quotes = useQuery({ queryKey: ["markets", mode], queryFn: () => api<Universe>(`/markets?mode=${mode}`) });
   const watch = useQuery({ queryKey: ["watchlist"], queryFn: () => api<string[]>("/watchlist") });
   const wallet = useQuery({ queryKey: ["paper"], queryFn: () => api<Wallet>("/paper") });
@@ -67,6 +67,7 @@ export function Dashboard({ name, mode, openMarket }: { name: string; mode: stri
     : filter === "breakouts" ? markets.filter(item => item.breakout) : markets;
   const progress = Object.values(academy.data?.progress ?? {}).filter(item => item.passed).length;
   return <>
+    <span className="pill dashboard-mode">Professional dashboard</span>
     <PageHeading title={`Welcome, ${name}`} subtitle="Your market research and virtual portfolio at a glance."
       action={<Link className="button primary" href="/terminal/pretrade"><Target size={17} /> Analyze before trading</Link>} />
     <div className="metric-grid">
@@ -75,9 +76,15 @@ export function Dashboard({ name, mode, openMarket }: { name: string; mode: stri
       <article className="panel metric"><div><span>Available cash</span><Coins size={17} /></div><strong>{inr(wallet.data?.available_cash)}</strong><small>Paper trading balance</small></article>
       <article className="panel metric"><div><span>Academy progress</span><BookOpen size={17} /></div><strong>{progress}<small> / {academy.data?.lessons.length ?? "—"}</small></strong><small>Lessons passed</small></article>
     </div>
+    <section className="professional-tools" aria-label="Quantitative research tools">
+      <Link className="panel professional-tool" href="/terminal/strategies"><FlaskConical size={20} /><span><strong>Strategy Truth Engine</strong><small>Review holdout results, trade counts and costs.</small></span><ArrowRight size={16} /></Link>
+      <Link className="panel professional-tool" href="/terminal/planner"><Calculator size={20} /><span><strong>Financial Calculation Auditor</strong><small>Trace position size, costs and expectancy.</small></span><ArrowRight size={16} /></Link>
+      <Link className="panel professional-tool" href="/terminal/prediction"><Activity size={20} /><span><strong>Prediction performance</strong><small>Compare calibration and measured model results.</small></span><ArrowRight size={16} /></Link>
+    </section>
     <section className="panel" style={{ marginBottom: 16 }}><div className="block-heading"><div><h2>Nifty 50 chart</h2><p>{benchmarkChart.data?.data.source ?? "Daily OHLCV"}</p></div>
       <div className="segments" aria-label="Dashboard chart range">{[20, 60, 120].map(item => <button key={item} className={range === item ? "selected" : ""} onClick={() => setRange(item)}>{item}D</button>)}</div></div>
-      <Load pending={benchmarkChart.isPending} error={benchmarkChart.error} />
+      <Load pending={benchmarkChart.isPending} />
+      {benchmarkChart.error && <MarketDataRecovery error={benchmarkChart.error.message} switchToDemo={switchToDemo} />}
       {benchmarkChart.data && <MarketChart candles={benchmarkChart.data.candles} height={245} />}
     </section>
     <div className="dashboard-grid">
@@ -166,10 +173,10 @@ export function Market({ symbol, setSymbol, mode, beginner, switchToDemo }: { sy
       <div className="block-heading"><div><h2>{stock.name}</h2><p>{stock.symbol} · {stock.sector} · {stock.data.freshness}</p></div>
         <div className="segments" aria-label="Candle range">{[20, 60, 120, 250].map(item => <button className={limit === item ? "selected" : ""} key={item} onClick={() => setLimit(item)}>{item}{period === "daily" ? "D" : period === "weekly" ? "W" : period === "monthly" ? "M" : " bars"}</button>)}</div></div>
       <div className="quote-line"><div><strong>{inr(stock.close)}</strong><Change change={stock.change} /></div><span className="pill">{stock.data.kind}</span></div>
-      <MarketChart candles={stock.candles} label={period === "daily" ? undefined : `${period} candlestick and volume chart`} />
+      <MarketChart candles={stock.candles} simple={beginner} label={beginner ? `${period === "daily" ? "Daily" : period} candlestick chart` : period === "daily" ? undefined : `${period} candlestick and volume chart`} />
       {period !== "daily" && <p className="inset muted small">The latest chart bucket may be partial. Technical indicators use completed daily candles.</p>}<div className="chart-footer"><span>{stock.data.source}</span><span>As of {stock.data.as_of}</span></div>
     </section><section className="panel inset"><h2>{beginner ? "Chart signals" : "Technical indicators"}</h2>
-      {beginner && <p className="muted small">Relative volume compares the latest session with its recent average. RSI describes recent price momentum.</p>}
+      {beginner && <p className="muted small">Each candle shows where a session opened and closed, and the highest and lowest prices it reached. RSI measures price momentum. ATR estimates a typical day’s range. Relative volume compares shares traded with their recent average.</p>}
       <dl className="stats-list">{Object.entries(indicatorNames).slice(0, beginner ? 6 : undefined).map(([key, label]) => {
         const value = stock.technical[key];
         return <div key={key}><dt>{label}</dt><dd>{typeof value === "number" ? (["volatility", "relative_strength_20", "sector_relative_strength_20", "momentum_20"].includes(key) ? pct(value) : number(value)) : typeof value === "boolean" ? (value ? "Yes" : "No") : value ?? "—"}</dd></div>;

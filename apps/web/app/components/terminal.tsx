@@ -4,8 +4,10 @@ import { Activity, ArrowLeftRight, ArrowRight, Bell, BookOpen, CandlestickChart,
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, ApiError, type Session } from "./api";
+import { BeginnerDashboard, GettingStarted } from "./beginner";
+import { authPath, dashboardPath, workspaceMode, type WorkspaceMode } from "./navigation";
 import { Brand } from "./brand";
 import { DemoButton } from "./landing";
 import { DataSettings, type Catalogue } from "./data-settings";
@@ -14,7 +16,7 @@ import { Planner, Prediction, StrategyLab } from "./research";
 import { Academy, Journal, Paper, Replay, SettingsPage } from "./workspace";
 import { Exchange, Mentor, Optimizer, PortfolioRisk } from "./tools";
 
-const nav: { label: string; items: [string, string, LucideIcon][] }[] = [
+const professionalNav: { label: string; items: [string, string, LucideIcon][] }[] = [
   { label: "Workspace", items: [
     ["overview", "Dashboard", LayoutDashboard], ["market-data", "Market Data Settings", Settings], ["markets", "Market Analysis", CandlestickChart], ["scanner", "Opportunity scanner", ScanLine], ["pretrade", "Pre-trade intelligence", Target], ["planner", "Trade planner", ListChecks],
   ] },
@@ -25,13 +27,67 @@ const nav: { label: string; items: [string, string, LucideIcon][] }[] = [
     ["paper", "Paper trading", Wallet], ["replay", "Market replay", PlayCircle], ["exchange", "Synthetic exchange", ArrowLeftRight], ["risk", "Portfolio", ShieldCheck], ["journal", "Trading journal", BookOpen], ["settings", "Settings", Settings],
   ] },
 ];
-const sections = nav.flatMap(group => group.items);
-export const titleOf = (page: string) => sections.find(item => item[0] === page)?.[1] ?? "Overview";
+const beginnerNav: typeof professionalNav = [
+  { label: "Learn", items: [
+    ["overview", "Dashboard", LayoutDashboard], ["getting-started", "Getting started", CircleHelp],
+    ["academy", "Trading academy", BookOpen], ["mentor", "Trading mentor", MessageSquareText],
+  ] },
+  { label: "Research and practice", items: [
+    ["markets", "Market Analysis", CandlestickChart], ["pretrade", "Pre-trade intelligence", Target],
+    ["planner", "Trade planner", ListChecks], ["paper", "Paper trading", Wallet],
+    ["journal", "Trading journal", BookOpen], ["prediction", "Prediction basics", Activity],
+  ] },
+  { label: "Workspace", items: [
+    ["market-data", "Market Data Settings", Settings], ["risk", "Portfolio", ShieldCheck],
+    ["settings", "Settings", Settings],
+  ] },
+];
 
-export function Terminal({ page }: { page: string }) {
+function WorkspaceModeSelect({ label, value, busy, update }: {
+  label: string; value: WorkspaceMode; busy: boolean; update: (mode: WorkspaceMode) => void;
+}) {
+  return <select className="workspace-mode-select" aria-label={label} aria-busy={busy} disabled={busy} value={value}
+    onChange={event => { const next = workspaceMode(event.target.value); if (next) update(next); }}>
+    <option value="beginner">Beginner Mode</option><option value="professional">Professional Mode</option>
+  </select>;
+}
+
+export function Terminal({ page, lesson }: { page: string; lesson?: string }) {
   const client = useQueryClient();
   const router = useRouter();
   const session = useQuery({ queryKey: ["session"], queryFn: () => api<Session>("/auth/me") });
+  const requestedMode = workspaceMode(page);
+  const activePage = requestedMode ? "overview" : page;
+  const savedMode = workspaceMode(session.data?.profile.mode) ?? "beginner";
+  const synchronizedRoute = useRef<WorkspaceMode | undefined>(undefined);
+  const [modeError, setModeError] = useState("");
+  const [modeBusy, setModeBusy] = useState(false);
+  const [modeRetry, setModeRetry] = useState(0);
+  useEffect(() => {
+    if (!requestedMode) { synchronizedRoute.current = undefined; return; }
+    if (!session.data || synchronizedRoute.current === requestedMode) return;
+    synchronizedRoute.current = requestedMode;
+    if (savedMode === requestedMode) return;
+    void api<Session>("/auth/mode", "PUT", { mode: requestedMode })
+      .then(account => { if (synchronizedRoute.current === requestedMode) client.setQueryData(["session"], account); })
+      .catch(failure => { if (synchronizedRoute.current === requestedMode) setModeError((failure as Error).message); });
+  }, [client, requestedMode, savedMode, session.data, modeRetry]);
+
+  async function updateWorkspaceMode(next: WorkspaceMode) {
+    if (modeBusy || next === savedMode) return;
+    setModeBusy(true); setModeError("");
+    try {
+      const account = await api<Session>("/auth/mode", "PUT", { mode: next });
+      client.setQueryData(["session"], account);
+      setSidebar(false);
+      router.push(dashboardPath(next));
+    } catch (failure) {
+      setModeError((failure as Error).message);
+    } finally {
+      setModeBusy(false);
+    }
+  }
+
   const integrations = useQuery({ queryKey: ["market-integrations"], enabled: Boolean(session.data && !session.data.demo),
     queryFn: () => api<{ upstox: boolean }>("/market-integrations") });
   const [symbol, setSymbol] = useState("RELIANCE");
@@ -80,11 +136,27 @@ export function Terminal({ page }: { page: string }) {
     } catch (error) { setLogoutError(String(error instanceof Error ? error.message : error)); }
   }
   if (session.isPending || !preferencesReady) return <main className="auth-wrap"><Brand /><div className="panel auth-card"><h1>Opening workspace</h1><div className="skeleton" style={{ height: 90 }} /></div></main>;
+  const destination = page === "overview" ? "/terminal" : `/terminal/${page}`;
   if (!session.data) return <main className="auth-wrap"><Brand /><div className="panel auth-card"><h1>{session.error instanceof ApiError && session.error.status === 401 ? "Open a workspace" : "Workspace unavailable"}</h1>
     <p className="muted">{session.error instanceof ApiError && session.error.status === 401 ? "Explore the demo or sign in to access your saved research and simulations." : session.error?.message}</p>
-    <DemoButton destination={page === "overview" ? "/terminal" : `/terminal/${page}`} /><Link className="text-link" href="/login">Sign in <ArrowRight size={15} /></Link></div></main>;
+    <DemoButton destination={destination} mode={requestedMode} />
+    <div className="choice-row"><Link className="text-link" href={authPath("login", destination, requestedMode)}>Sign in <ArrowRight size={15} /></Link>
+      <Link className="text-link" href={authPath("register", destination, requestedMode)}>Create account <ArrowRight size={15} /></Link></div></div></main>;
   const user = session.data;
-  const selected = user.profile.mode ?? "beginner";
+  if (requestedMode && requestedMode !== savedMode) return <main className="auth-wrap"><Brand /><div className="panel auth-card">
+    <h1>Opening {requestedMode} workspace</h1>
+    {modeError ? <><p className="error" role="alert">{modeError}</p><button type="button" className="button secondary" onClick={() => {
+      synchronizedRoute.current = undefined; setModeError(""); setModeRetry(value => value + 1);
+    }}>Retry mode switch</button><Link className="text-link" href="/terminal">Return to your saved dashboard</Link></>
+      : <div className="skeleton" style={{ height: 90 }} />}
+  </div></main>;
+  const selected = savedMode;
+  const beginner = selected === "beginner";
+  const nav = beginner ? beginnerNav : professionalNav;
+  const sections = nav.flatMap(group => group.items);
+  const pageTitle = sections.find(item => item[0] === activePage)?.[1]
+    ?? professionalNav.flatMap(group => group.items).find(item => item[0] === activePage)?.[1]
+    ?? "Workspace";
   const name = user.profile.name ?? user.email?.split("@")[0] ?? "Analyst";
   const activeMode = mode;
   function chooseMode(next: string) { setMode(next); window.sessionStorage.setItem("qe_research_mode", next); }
@@ -93,34 +165,39 @@ export function Terminal({ page }: { page: string }) {
     if (mode !== "synthetic") chooseSymbol("RELIANCE");
   }
   const research = { symbol, mode: activeMode };
-  return <div className={`shell ${compact ? "compact" : ""}`}>
+  return <div className={`shell ${compact ? "compact" : ""}`} data-workspace-mode={selected}>
     {sidebar && <button className="mobile-overlay" aria-label="Close menu" onClick={() => setSidebar(false)} />}
     <aside inert={palette} className={`sidebar ${sidebar ? "shown" : ""}`}>
       <div className="sidebar-brand"><Brand /><button className="icon-button desktop-only" aria-label={compact ? "Expand menu" : "Collapse menu"} onClick={() => setCompact(value => !value)}><PanelLeftClose size={17} /></button></div>
       <div className="workspace-status"><span className="workspace-icon"><Activity size={16} /></span><div><strong>{user.demo ? "Demo workspace" : "Research workspace"}</strong><span>{selected === "beginner" ? "Beginner" : "Professional"} mode</span></div></div>
+      <div className="sidebar-mode"><WorkspaceModeSelect label="Sidebar workspace mode" value={selected} busy={modeBusy} update={updateWorkspaceMode} /></div>
       <nav aria-label="Workspace">{nav.map(group => <div className="nav-group" key={group.label}><span className="nav-label">{group.label}</span>
-        {group.items.map(([url, label, Icon]) => <Link key={url} href={url === "overview" ? "/terminal" : `/terminal/${url}`} title={label} aria-current={url === page ? "page" : undefined} onClick={() => setSidebar(false)}><Icon size={17} /><span>{label}</span></Link>)}</div>)}</nav>
+        {group.items.map(([url, label, Icon]) => <Link key={url} href={url === "overview" ? (page === "overview" ? "/terminal" : dashboardPath(selected)) : `/terminal/${url}`} title={label} aria-current={url === activePage ? "page" : undefined} onClick={() => setSidebar(false)}><Icon size={17} /><span>{label}</span></Link>)}</div>)}</nav>
       <div className="sidebar-foot"><Link href="/methodology"><CircleHelp size={17} /><span>Methodology</span></Link><button onClick={logOut}><LogOut size={17} /><span>Sign out</span></button>{logoutError && <p className="error" role="alert">{logoutError}</p>}</div>
     </aside>
     <div className="terminal" inert={palette}>
-      <header className="terminal-top"><div className="breadcrumb"><button className="icon-button mobile-only" aria-label="Open menu" onClick={() => setSidebar(true)}><Menu size={20} /></button><span>Workspace</span><span>/</span><strong>{titleOf(page)}</strong></div>
-        <div className="top-actions"><button className="search-control" aria-label="Search symbols" onClick={() => setPalette(true)}><Search size={16} /><span>Search symbols</span><kbd><Command size={11} /> K</kbd></button>
+      <header className="terminal-top"><div className="breadcrumb"><button className="icon-button mobile-only" aria-label="Open menu" onClick={() => setSidebar(true)}><Menu size={20} /></button><span>Workspace</span><span>/</span><strong>{pageTitle}</strong></div>
+        <div className="top-actions"><WorkspaceModeSelect label="Workspace mode" value={selected} busy={modeBusy} update={updateWorkspaceMode} /><button className="search-control" aria-label="Search symbols" onClick={() => setPalette(true)}><Search size={16} /><span>Search symbols</span><kbd><Command size={11} /> K</kbd></button>
         <button className="icon-button" aria-label="Notifications" aria-expanded={notice} onClick={() => setNotice(value => !value)}><Bell size={18} /></button>
         <Link className="avatar" title="Account settings" aria-label="Account settings" href="/terminal/settings">{name.slice(0, 2).toUpperCase()}</Link></div>
       </header>
       {notice && <section className="panel notification"><div className="row"><h3>Notifications</h3><button className="icon-button" aria-label="Close notifications" onClick={() => setNotice(false)}><X size={17} /></button></div><p className="muted">Automated alerts are unavailable in this build. Paper fills appear in the trading journal.</p><Link href="/terminal/journal" className="text-link" onClick={() => setNotice(false)}>Open journal <ArrowRight size={14} /></Link></section>}
       <main className="terminal-main">
         <div className="context-bar"><span><span className="status-dot" /> {user.demo ? "ISOLATED DEMO" : "RESEARCH WORKSPACE"}</span><label>Research data <span className="select-icon"><select aria-label="Research data" value={activeMode} onChange={event => chooseMode(event.target.value)}><option value="synthetic">Synthetic demonstration</option><option value="historical">Authorized historical CSV</option><option value="upstox">Private Upstox{integrations.data?.upstox ? "" : " (setup required)"}</option></select><ChevronDown size={13} /></span></label></div>
-        {page === "overview" && <Dashboard name={name} mode={activeMode} openMarket={openMarket} />}
+        {modeError && <p role="alert" className="error inset">{modeError}</p>}
+        {activePage === "overview" && (beginner
+          ? <BeginnerDashboard name={name} mode={activeMode} openSearch={() => setPalette(true)} switchToDemo={switchToDemo} />
+          : <Dashboard name={name} mode={activeMode} openMarket={openMarket} switchToDemo={switchToDemo} />)}
+        {page === "getting-started" && <GettingStarted />}
         {page === "scanner" && <Scanner mode={activeMode} openMarket={openMarket} />}
         {page === "market-data" && <DataSettings {...research} setSymbol={chooseSymbol} setMode={chooseMode} openMarket={openMarket} workspaceId={user.workspace_id} />}
-        {page === "markets" && <Market {...research} switchToDemo={switchToDemo} setSymbol={chooseSymbol} beginner={selected === "beginner"} />}
-        {page === "pretrade" && <Planner {...research} setSymbol={chooseSymbol} pretrade />}
-        {page === "planner" && <Planner {...research} setSymbol={chooseSymbol} />}
-        {(page === "strategies" || page === "backtesting") && <StrategyLab {...research} setSymbol={chooseSymbol} />}
-        {page === "prediction" && <Prediction {...research} setSymbol={chooseSymbol} />}
-        {page === "academy" && <Academy />}
-        {page === "paper" && <Paper symbol={symbol} setSymbol={chooseSymbol} />}
+        {page === "markets" && <Market {...research} switchToDemo={switchToDemo} setSymbol={chooseSymbol} beginner={beginner} />}
+        {page === "pretrade" && <Planner {...research} setSymbol={chooseSymbol} beginner={beginner} pretrade />}
+        {page === "planner" && <Planner {...research} setSymbol={chooseSymbol} beginner={beginner} />}
+        {(page === "strategies" || page === "backtesting") && <StrategyLab {...research} setSymbol={chooseSymbol} beginner={beginner} />}
+        {page === "prediction" && <Prediction {...research} setSymbol={chooseSymbol} beginner={beginner} />}
+        {page === "academy" && <Academy key={lesson ?? "markets"} initialLesson={lesson} />}
+        {page === "paper" && <Paper symbol={symbol} setSymbol={chooseSymbol} beginner={beginner} />}
         {page === "replay" && <Replay symbol={symbol} setSymbol={chooseSymbol} />}
         {page === "journal" && <Journal />}
         {page === "exchange" && <Exchange />}
@@ -134,7 +211,7 @@ export function Terminal({ page }: { page: string }) {
     {palette && <div className="modal-backdrop" onClick={() => setPalette(false)}><section className="panel palette" role="dialog" aria-modal="true" aria-label="Search symbols and pages" onClick={event => event.stopPropagation()}>
       <div className="palette-search"><Search size={20} /><input autoFocus placeholder="Search symbols or pages…" value={search} onChange={event => setSearch(event.target.value)} onKeyDown={event => { if (event.key === "Enter" && instruments.data?.items[0]) openMarket(instruments.data.items[0].symbol); }} /><button className="icon-button" aria-label="Close search" onClick={() => setPalette(false)}><X size={19} /></button></div>
       <div className="palette-items"><p className="nav-label">Instruments</p>{instruments.data?.items.map(item => <button key={item.symbol} onClick={() => openMarket(item.symbol)}><span><strong>{item.symbol}</strong> <small>{item.name}</small></span><ArrowRight size={15} /></button>)}{instruments.data?.items.length === 0 && <p className="muted inset">No matching symbols.</p>}
-      <p className="nav-label">Pages</p>{sections.filter(([,label]) => label.toLowerCase().includes(search.toLowerCase())).map(([url, label, Icon]) => <Link key={url} href={`/terminal/${url}`} onClick={() => setPalette(false)}><span><Icon size={16} /> {label}</span><ArrowRight size={15} /></Link>)}</div>
+      <p className="nav-label">Pages</p>{sections.filter(([,label]) => label.toLowerCase().includes(search.toLowerCase())).map(([url, label, Icon]) => <Link key={url} href={url === "overview" ? "/terminal" : `/terminal/${url}`} onClick={() => setPalette(false)}><span><Icon size={16} /> {label}</span><ArrowRight size={15} /></Link>)}</div>
     </section></div>}
   </div>;
 }

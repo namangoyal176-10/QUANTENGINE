@@ -10,10 +10,11 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { api, type Session } from "./api";
 import { Brand } from "./brand";
+import { authPath, dashboardPath, type WorkspaceMode } from "./navigation";
 
 const base = z.object({ email: z.email(), password: z.string().min(1).max(128), remember: z.boolean() });
 
-export function AuthForm({ signup }: { signup: boolean }) {
+export function AuthForm({ signup, mode, destination }: { signup: boolean; mode?: WorkspaceMode; destination?: string }) {
   const router = useRouter();
   const client = useQueryClient();
   const [visible, setVisible] = useState(false);
@@ -22,14 +23,16 @@ export function AuthForm({ signup }: { signup: boolean }) {
   const { register, handleSubmit, formState: { errors, isSubmitting } } = useForm<z.infer<typeof base>>({
     resolver: zodResolver(schema), defaultValues: { email: "", password: "", remember: false },
   });
+  const alternate = authPath(signup ? "login" : "register", destination, mode);
   return <main className="auth-wrap"><Brand /><section className="panel auth-card">
     <h1>{signup ? "Create your workspace" : "Sign in"}</h1><p className="muted">{signup ? "Save your research, paper trades and learning progress." : "Return to your QuantEngine workspace."}</p>
+    {mode && <p className="pill">{mode === "beginner" ? "Beginner dashboard" : "Professional dashboard"}</p>}
     <form className="stack" onSubmit={handleSubmit(async values => {
       setMessage("");
       try {
-        const session = await api<Session>(`/auth/${signup ? "register" : "login"}`, "POST", values);
+        const session = await api<Session>(`/auth/${signup ? "register" : "login"}`, "POST", { ...values, mode });
         client.clear(); client.setQueryData(["session"], session);
-        router.replace("/terminal");
+        router.replace(destination ?? (mode ? dashboardPath(mode) : "/terminal"));
       } catch (error) { setMessage((error as Error).message); }
     })}>
       <label>Email<input autoComplete="email" type="email" required {...register("email")} /></label>{errors.email && <p className="error">{errors.email.message}</p>}
@@ -40,6 +43,6 @@ export function AuthForm({ signup }: { signup: boolean }) {
       <button className="button primary" disabled={isSubmitting}>{signup ? "Create account" : "Sign in"}</button>
       {message && <p role="alert" className="error">{message}</p>}
     </form><p className="small muted">Sign in with the email and password for your workspace.</p>
-    <Link className="text-link" href={signup ? "/login" : "/register"}>{signup ? "Already registered? Sign in" : "Create an account"}</Link>
+    <Link className="text-link" href={alternate}>{signup ? "Already registered? Sign in" : "Create an account"}</Link>
   </section></main>;
 }

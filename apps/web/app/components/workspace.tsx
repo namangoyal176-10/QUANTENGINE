@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { BookOpen, Check, Pause, Play, SkipForward, Wallet as WalletIcon } from "lucide-react";
+import { ArrowRight, BookOpen, Check, Pause, Play, SkipForward, Wallet as WalletIcon } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { api, inr, type Candle, type Fill, type PaperOrder, type Profile, type Session, type Wallet } from "./api";
@@ -10,12 +10,13 @@ import { MarketChart } from "./chart";
 import { Load, PageHeading, SymbolSelect } from "./market";
 
 type Lesson = { id: string; title: string; body: string; question: string; choices: string[]; exercise: string };
-type Curriculum = { lessons: Lesson[]; progress: Record<string, { passed: boolean; attempts: number }> };
+export type Curriculum = { lessons: Lesson[]; progress: Record<string, { passed: boolean; attempts: number }> };
 
-export function Academy() {
+export function Academy({ initialLesson }: { initialLesson?: string }) {
   const client = useQueryClient();
   const query = useQuery({ queryKey: ["academy"], queryFn: () => api<Curriculum>("/academy") });
-  const [id, setId] = useState("markets");
+  const [requestedLesson, setId] = useState(initialLesson ?? "markets");
+  const id = query.data?.lessons.some(lesson => lesson.id === requestedLesson) ? requestedLesson : "markets";
   const [exampleRange, setExampleRange] = useState(20);
   const showExample = id === "charts" || id === "indicators";
   const example = useQuery({ queryKey: ["lesson-example", exampleRange], enabled: showExample,
@@ -65,7 +66,7 @@ function FillTable({ fills, journal = false }: { fills: Fill[]; journal?: boolea
     <tbody>{fills.map(fill => <tr key={fill.key}><td>{fill.symbol}</td><td>{fill.side === "buy" ? "Buy" : "Sell"}</td><td>{fill.shares}</td><td>{inr(fill.price)}</td><td>{inr(fill.fee)}</td><td>{inr(fill.cash_delta)}</td><td>{inr(fill.realized)}</td>{journal && <td>{new Date(fill.created * 1000).toISOString().slice(0, 16).replace("T", " ")} UTC</td>}</tr>)}</tbody></table></div>;
 }
 
-export function Paper({ symbol, setSymbol }: { symbol: string; setSymbol: (value: string) => void }) {
+export function Paper({ symbol, setSymbol, beginner = false }: { symbol: string; setSymbol: (value: string) => void; beginner?: boolean }) {
   const query = useQuery({ queryKey: ["paper"], queryFn: () => api<Wallet>("/paper") });
   const client = useQueryClient();
   const [side, setSide] = useState("buy");
@@ -115,6 +116,7 @@ export function Paper({ symbol, setSymbol }: { symbol: string; setSymbol: (value
     } catch (error) { setError(error as Error); } finally { setBusy(false); }
   }
   return <><PageHeading title="Paper trading" subtitle="Practice long-only cash orders with virtual money and a reconciled ledger." />
+    {beginner && <section className="panel inset study-card top-gap"><h2>Your first paper order</h2><p className="muted">Choose an instrument and the number of shares. A market order fills at the current synthetic close in this simulator. A limit order fills only if the selected price is reached when you advance the simulation.</p><p className="muted">A buy uses virtual cash and adds to your holdings. A sale of existing shares updates your realized gain or loss after the fee.</p><Link className="text-link" href="/terminal/academy?lesson=practice">Review the practice lesson <ArrowRight size={15} /></Link></section>}
     <Load pending={query.isPending} error={query.error} /><WalletMetrics wallet={query.data} />
     <div className="dashboard-grid form-grid"><form className="panel inset stack" onSubmit={order}><h2>Order ticket</h2><p className="muted small">Market-style fills use the synthetic daily close and a fixed 10 bps paper fee.</p>
       {practice && <div className="exercise"><strong>Practice plan for {practice.symbol}</strong>
@@ -244,7 +246,7 @@ export function SettingsPage({ session }: { session: Session }) {
       <label>Learning objective<input required maxLength={120} value={profile.objective} onChange={event => setProfile({ ...profile, objective: event.target.value })} /></label>
       <label>Research interests<input maxLength={120} value={profile.interests} onChange={event => setProfile({ ...profile, interests: event.target.value })} /></label>
       <label>Experience<select value={profile.experience} onChange={event => setProfile({ ...profile, experience: event.target.value })}><option value="new">New to markets</option><option value="intermediate">Intermediate</option><option value="advanced">Advanced</option></select></label>
-      <label>Workspace mode<select value={profile.mode} onChange={event => setProfile({ ...profile, mode: event.target.value as Profile["mode"] })}><option value="beginner">Beginner</option><option value="professional">Professional</option></select></label>
+      <label>Preferred workspace mode<select value={profile.mode} onChange={event => setProfile({ ...profile, mode: event.target.value as Profile["mode"] })}><option value="beginner">Beginner</option><option value="professional">Professional</option></select></label>
       <label>Trading style<select value={profile.style} onChange={event => setProfile({ ...profile, style: event.target.value })}><option value="exploring">Exploring</option><option value="swing">Swing</option><option value="position">Position</option></select></label>
       <label>Preferred market<select value={profile.market} onChange={event => setProfile({ ...profile, market: event.target.value })}><option>NSE cash equities</option></select></label>
       <label>Starting virtual capital (₹)<input type="number" min="1000" max="10000000" disabled={session.demo} required value={profile.starting_capital} onChange={event => setProfile({ ...profile, starting_capital: Number(event.target.value) })} /></label>

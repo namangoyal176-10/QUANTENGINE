@@ -315,3 +315,46 @@ def test_forward_recording_refuses_stale_history(app):
         )
         assert response.status_code == 409
         assert client.get("/forward-evaluation/TCS").json() == []
+
+
+def test_mode_is_persisted_without_replacing_identity_wallet_or_progress(app):
+    credentials = {"email": "mode-workspace@example.com", "password": PASSWORD}
+    with TestClient(app, headers=HEADERS) as client:
+        assert client.put("/auth/mode", json={"mode": "beginner"}).status_code == 401
+        registered = client.post("/auth/register", json={**credentials, "mode": "beginner"}).json()
+        assert registered["profile"]["mode"] == "beginner"
+        assert client.put("/watchlist/INFY", json={"watched": True}).status_code == 200
+        assert client.post("/academy/markets/answers", json={"answer": 1}).json()["passed"]
+        fill = client.post(
+            "/paper/orders", json={"symbol": "INFY", "shares": 1, "side": "buy", "key": str(uuid4())}
+        )
+        assert fill.is_success
+        wallet = client.get("/paper").json()
+        cookie = client.cookies.get("qe_session")
+        changed = client.put("/auth/mode", json={"mode": "professional"}).json()
+        assert changed["profile"]["mode"] == "professional"
+        assert changed["workspace_id"] == registered["workspace_id"]
+        assert client.cookies.get("qe_session") == cookie
+        assert client.put("/auth/mode", json={"mode": "advanced"}).status_code == 422
+        assert client.get("/paper").json() == wallet
+        assert client.get("/watchlist").json() == ["INFY"]
+        assert client.get("/academy").json()["progress"]["markets"]["passed"]
+        assert client.post("/auth/logout").status_code == 204
+        assert client.post("/auth/login", json=credentials).json()["profile"]["mode"] == "professional"
+        assert (
+            client.post("/auth/login", json={**credentials, "mode": "beginner"}).json()["profile"]["mode"]
+            == "beginner"
+        )
+        assert client.get("/paper").json() == wallet
+
+
+def test_guest_mode_selection_reuses_demo_workspace(app):
+    with TestClient(app, headers=HEADERS) as guest, TestClient(app, headers=HEADERS) as other:
+        assert guest.post("/auth/demo", json={"mode": "beginner"}).json()["profile"]["mode"] == "beginner"
+        token = guest.cookies.get("qe_session")
+        assert guest.put("/watchlist/TCS", json={"watched": True}).status_code == 200
+        assert guest.post("/auth/demo", json={"mode": "professional"}).json()["profile"]["mode"] == "professional"
+        assert guest.cookies.get("qe_session") == token
+        assert guest.get("/watchlist").json() == ["TCS"]
+        assert other.post("/auth/demo", json={"mode": "beginner"}).json()["profile"]["mode"] == "beginner"
+        assert other.get("/watchlist").json() == []

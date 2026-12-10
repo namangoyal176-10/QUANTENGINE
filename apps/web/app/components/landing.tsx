@@ -8,8 +8,9 @@ import { ArrowDownRight, ArrowRight, BookOpen, CandlestickChart, FlaskConical, L
 import { api, ApiError, inr, pct, type Session, type Stock } from "./api";
 import { MarketChart } from "./chart";
 import { Brand } from "./brand";
+import { authPath, dashboardPath, type WorkspaceMode } from "./navigation";
 
-export function DemoButton({ label = "Explore demo", destination = "/terminal" }: { label?: string; destination?: string }) {
+export function DemoButton({ label = "Explore demo", destination = "/terminal", mode, secondary = false }: { label?: string; destination?: string; mode?: WorkspaceMode; secondary?: boolean }) {
   const router = useRouter();
   const client = useQueryClient();
   const [status, setStatus] = useState("");
@@ -17,7 +18,7 @@ export function DemoButton({ label = "Explore demo", destination = "/terminal" }
   async function open() {
     setStatus(""); setBusy(true);
     try {
-      const session = await api<Session>("/auth/demo", "POST");
+      const session = await api<Session>("/auth/demo", "POST", mode ? { mode } : undefined);
       window.sessionStorage.setItem("qe_research_mode", "synthetic");
       window.sessionStorage.setItem("qe_selected_symbol", "RELIANCE");
       client.clear();
@@ -28,17 +29,58 @@ export function DemoButton({ label = "Explore demo", destination = "/terminal" }
       else setStatus(error instanceof Error ? error.message : "Demo could not open");
     } finally { setBusy(false); }
   }
-  return <div><button className="button primary" disabled={busy} onClick={open}>{busy ? "Opening…" : label}<ArrowRight size={17} /></button>
+  return <div><button className={`button ${secondary ? "secondary" : "primary"}`} disabled={busy} aria-busy={busy} onClick={open}>{busy ? "Opening…" : label}<ArrowRight size={17} /></button>
     {status && <p role="alert" className="error">{status}</p>}</div>;
 }
 
+function ModeCard({ mode }: { mode: WorkspaceMode }) {
+  const router = useRouter();
+  const client = useQueryClient();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const beginner = mode === "beginner";
+  const title = beginner ? "Beginner Mode" : "Professional Mode";
+  const action = beginner ? "Start Learning" : "Open Trading Terminal";
+  const destination = dashboardPath(mode);
+  const Icon = beginner ? BookOpen : CandlestickChart;
+
+  async function choose() {
+    setBusy(true); setError("");
+    try {
+      const session = await api<Session>("/auth/mode", "PUT", { mode });
+      client.setQueryData(["session"], session);
+      router.push(destination);
+    } catch (failure) {
+      if (failure instanceof ApiError && failure.status === 401) router.push(authPath("register", destination, mode));
+      else setError(failure instanceof Error ? failure.message : "Unable to open the workspace.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <article className="panel mode-card">
+    <button type="button" className="feature mode-card-main" aria-label={action} aria-busy={busy} disabled={busy} onClick={choose}>
+      <Icon size={23} aria-hidden="true" />
+      <span className="mode-card-title">{title}</span>
+      <span className="mode-card-copy">{beginner
+        ? "Follow a learning roadmap, read charts in everyday language and practice with a virtual wallet."
+        : "Open quantitative research, model validation, portfolio analytics and strategy backtesting."}</span>
+      <span className="button primary">{busy ? "Opening workspace…" : action}<ArrowRight size={17} /></span>
+    </button>
+    <div className="mode-card-guest">
+      <DemoButton secondary mode={mode} destination={destination} label={beginner ? "Try Beginner Demo" : "Try Professional Demo"} />
+      {error && <p className="error" role="alert">{error}</p>}
+    </div>
+  </article>;
+}
+
 const capabilities = [
-  { icon: CandlestickChart, title: "Market intelligence", section: "markets", body: "Explore candle history, market regimes and technical indicators with the source in view." },
-  { icon: Target, title: "Pre-trade intelligence", section: "pretrade", body: "Test your entry, stop, costs and position size before you commit to a hypothetical decision." },
-  { icon: FlaskConical, title: "Strategy verification", section: "strategies", body: "Compare rules against a chronological holdout and see where evidence falls short." },
-  { icon: BookOpen, title: "Trading Academy", section: "academy", body: "Build market fluency through short lessons, exercises and scored quizzes." },
-  { icon: Wallet, title: "Paper trading", section: "paper", body: "Practice with ₹1,00,000 in virtual cash and reconcile every simulated fill." },
-  { icon: Layers3, title: "Model evaluation", section: "prediction", body: "Inspect calibration, Brier scores and baseline comparisons by forecast horizon." },
+  { icon: CandlestickChart, title: "Market intelligence", section: "markets", action: "Open Market Analysis", body: "Explore candle history, market regimes and technical indicators with the source in view." },
+  { icon: Target, title: "Pre-trade intelligence", section: "pretrade", action: "Analyze a Trade", body: "Test your entry, stop, costs and position size before you commit to a hypothetical decision." },
+  { icon: FlaskConical, title: "Strategy verification", section: "strategies", action: "Compare Strategies", body: "Compare rules against a chronological holdout and see where evidence falls short." },
+  { icon: BookOpen, title: "Trading Academy", section: "academy", action: "Browse Lessons", body: "Build market fluency through short lessons, exercises and scored quizzes." },
+  { icon: Wallet, title: "Paper trading", section: "paper", action: "Open Paper Trading", body: "Practice with ₹1,00,000 in virtual cash and reconcile every simulated fill." },
+  { icon: Layers3, title: "Model evaluation", section: "prediction", action: "Review Models", body: "Inspect calibration, Brier scores and baseline comparisons by forecast horizon." },
 ];
 
 export function Landing() {
@@ -69,10 +111,9 @@ export function Landing() {
       </div>
     </section>
     <section className="feature-section" id="features"><div className="section-title"><p className="eyebrow">THE PLATFORM</p><h2>A workspace for the whole research process</h2></div>
-      <div className="feature-grid">{capabilities.map(({ icon: Icon, title, body, section }) => <Link className="panel feature feature-link" key={title} href={`/terminal/${section}`}><Icon size={21} /><h3>{title}</h3><p>{body}</p></Link>)}</div>
+      <div className="feature-grid">{capabilities.map(({ icon: Icon, title, body, section, action }) => <Link className="panel feature feature-link" key={title} href={`/terminal/${section}`}><Icon size={21} /><h3>{title}</h3><p>{body}</p><span className="feature-action">{action} <ArrowRight size={15} /></span></Link>)}</div>
     </section>
-    <section className="feature-section mode-section"><div className="panel feature"><h3>Beginner mode</h3><p>Start with guided lessons, plain-language explanations and virtual practice.</p></div>
-      <div className="panel feature"><h3>Professional mode</h3><p>Inspect indicators, execution assumptions, out-of-sample metrics and calculation inputs.</p></div></section>
+    <section className="feature-section mode-section" aria-label="Workspace modes"><ModeCard mode="beginner" /><ModeCard mode="professional" /></section>
     <footer className="footer"><Brand /><span>© 2026 QuantEngine AI</span><nav aria-label="Information"><Link href="/about">About</Link><Link href="/methodology">Methodology</Link><Link href="/privacy">Privacy</Link><Link href="/risk">Risk disclosures</Link></nav></footer>
   </main>;
 }

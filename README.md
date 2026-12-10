@@ -100,3 +100,10 @@ The browser checks expect the application to be running. For contributions, pres
 5. In a private provider workspace, daily, weekly and monthly chart views use completed daily history. Upstox also supports 15-minute and hourly views over completed sessions. Technical indicators, forecasts and backtests remain daily. Corporate actions and the provider calendar can be viewed as context and do not automatically alter supplied candles.
 
 The AI Predictions page compares logistic regression, XGBoost and LightGBM. Configure the documented OpenMP runtime locally on macOS for both tree models. Historical validation produces directional metrics, regime slices, drift and confusion matrices along with score calibration and a costed holdout policy. Private forward recording is gated by fresh, non-discontinuous authorized data, retrospective screening and drift. Resolve matured outcomes explicitly. Public forecasts remain withheld pending independent evidence and review.
+
+## Workspace modes
+
+- [Beginner Dashboard](http://localhost:3000/terminal/beginner) has a progress-based learning roadmap, an interactive chart lesson, a simpler market view and guided paper trading.
+- [Professional Dashboard](http://localhost:3000/terminal/professional) opens the market terminal, with shortcuts to strategy verification, the financial calculation auditor and prediction performance.
+- Choose a mode from the landing page, or use the header and sidebar selectors inside the workspace. The selected mode survives authentication and is stored on the account profile. Entering a protected feature through a landing card preserves that feature as the destination after signing in.
+- Guests can open either demo from its landing card. The demo is a separate session with ₹1,00,000 of starting virtual cash. Switching mode within a session keeps the same wallet, holdings, watchlist, fills and lessons. Both layouts use the same data-source selector, APIs and calculation engines.

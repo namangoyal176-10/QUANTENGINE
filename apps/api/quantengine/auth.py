@@ -29,7 +29,18 @@ limits = OrderedDict()
 limits_lock = Lock()
 
 
-class Credentials(BaseModel):
+WorkspaceMode = Literal["beginner", "professional"]
+
+
+class ModeSelection(BaseModel):
+    mode: WorkspaceMode | None = None
+
+
+class ModeUpdate(BaseModel):
+    mode: WorkspaceMode
+
+
+class Credentials(ModeSelection):
     email: EmailStr
     password: str = Field(min_length=1, max_length=128)
     remember: bool = False
@@ -38,7 +49,7 @@ class Credentials(BaseModel):
 class Profile(BaseModel):
     name: str = Field(min_length=1, max_length=60, pattern=r".*\S.*")
     experience: Literal["new", "intermediate", "advanced"]
-    mode: Literal["beginner", "professional"]
+    mode: WorkspaceMode
     objective: str = Field(min_length=1, max_length=120)
     interests: str = Field(default="", max_length=120)
     market: Literal["NSE cash equities"] = "NSE cash equities"
@@ -115,7 +126,12 @@ def register(data: Credentials, request: Request, response: Response):
     rate_limit(request, "register", 12)
     if len(data.password) < 12 or data.password.casefold() in data.email.casefold():
         raise HTTPException(422, "Use at least 12 characters and avoid using your email address")
-    account = Account(id=uuid4().hex, email=data.email.casefold(), password=hasher.hash(data.password))
+    account = Account(
+        id=uuid4().hex,
+        email=data.email.casefold(),
+        password=hasher.hash(data.password),
+        profile={"mode": data.mode or "beginner"},
+    )
     try:
         with transaction(request.app.state.engine, write=True) as db:
             db.add(account)
@@ -137,17 +153,21 @@ def login(data: Credentials, request: Request, response: Response):
             raise HTTPException(401, "Invalid email or password") from exc
         if account is None:
             raise HTTPException(401, "Invalid email or password")
+        if data.mode is not None:
+            select_mode(account, data.mode)
         issue_session(db, response, account, 30 * 86400 if data.remember else 86400, data.remember)
         return public_profile(account)
 
 
 @router.post("/demo")
-def demo(request: Request, response: Response):
+def demo(request: Request, response: Response, data: ModeSelection | None = None):
     rate_limit(request, "demo", 30)
     with transaction(request.app.state.engine, write=True) as db:
         try:
-            existing = current(db, request)
+            existing = current(db, request, write=True)
             if existing.demo:
+                if data and data.mode is not None:
+                    select_mode(existing, data.mode)
                 return public_profile(existing)
             raise HTTPException(409, "Sign out before opening a separate demo")
         except HTTPException as exc:
@@ -163,7 +183,11 @@ def demo(request: Request, response: Response):
             )
         )
         db.execute(delete(Account).where(Account.id.in_(expired)))
-        account = Account(id=uuid4().hex, demo=True, profile={"name": "Demo analyst", "mode": "professional"})
+        account = Account(
+            id=uuid4().hex,
+            demo=True,
+            profile={"name": "Demo analyst", "mode": (data.mode if data else None) or "professional"},
+        )
         db.add(account)
         db.flush()
         issue_session(db, response, account, 8 * 3600, False)
@@ -174,6 +198,19 @@ def demo(request: Request, response: Response):
 def me(request: Request):
     with transaction(request.app.state.engine) as db:
         return public_profile(current(db, request))
+
+
+def select_mode(account, mode: WorkspaceMode):
+    account.profile = {**account.profile, "mode": mode}
+
+
+@router.put("/mode")
+def update_mode(data: ModeUpdate, request: Request):
+    rate_limit(request, "workspace-mode", 80, seconds=60)
+    with transaction(request.app.state.engine, write=True) as db:
+        account = current(db, request, write=True)
+        select_mode(account, data.mode)
+        return public_profile(account)
 
 
 @router.put("/me")

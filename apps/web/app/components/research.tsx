@@ -54,7 +54,7 @@ const labels: Record<keyof typeof initialFields, string> = {
   fixed_cost: "Fixed round-trip cost (₹)", adverse_stop_cost: "Adverse stop execution per share (₹)",
 };
 
-export function Planner({ symbol, setSymbol, mode, pretrade = false }: ResearchProps & { pretrade?: boolean }) {
+export function Planner({ symbol, setSymbol, mode, pretrade = false, beginner = false }: ResearchProps & { pretrade?: boolean; beginner?: boolean }) {
   const [fields, setFields] = useState(initialFields);
   const [horizon, setHorizon] = useState(5);
   const [side, setSide] = useState("buy");
@@ -121,6 +121,14 @@ export function Planner({ symbol, setSymbol, mode, pretrade = false }: ResearchP
     <PageHeading title={pretrade ? "Analyze before trading" : "Trade plan builder"} subtitle={pretrade
       ? "Review the market context, execution assumptions and evidence for a hypothetical decision."
       : "Size a hypothetical long position and audit each calculation."} />
+    {beginner && <section className="panel inset study-card top-gap"><h2>How to read your trade plan</h2>
+      <dl className="beginner-glossary">
+        <div><dt>Entry price</dt><dd>What you would pay per share in this example.</dd></div>
+        <div><dt>Target</dt><dd>A price you would aim to reach before selling.</dd></div>
+        <div><dt>Stop-loss</dt><dd>A planned exit level if the price moves against you. A gap can result in a worse fill.</dd></div>
+        <div><dt>Virtual money and costs</dt><dd>The share count determines how much practice cash you would use. Fees reduce a gain and make a loss larger.</dd></div>
+        <div><dt>When to avoid a trade</dt><dd>Consider skipping it when the evidence is weak, the price data is stale, or the planned loss exceeds your practice budget.</dd></div>
+      </dl></section>}
     <div className="dashboard-grid form-grid">
       <form className="panel inset stack" onSubmit={submit}><h2>Trade assumptions{draft ? ` · ${draft.symbol}` : ""}</h2>
         {pretrade && <div className="form-fields"><SymbolSelect symbol={symbol} setSymbol={setSymbol} mode={mode} />
@@ -140,6 +148,9 @@ export function Planner({ symbol, setSymbol, mode, pretrade = false }: ResearchP
       <div className="stack">
         {report && <section className="panel inset"><span className="pill caution">{report.outcome}</span><h2 className="top-gap">Evidence review</h2>
           {report.market && <p className="muted small">{report.market.name} · {inr(report.market.close)} · {String(report.market.technical.regime)} · {report.market.data.source} · {report.market.data.as_of}</p>}
+          {beginner && <p className="muted">{report.outcome === "NO TRADE"
+            ? "This research did not find enough evidence to support a trade. You can still review the arithmetic. A matching rule alone does not justify taking the trade."
+            : "Review the data and the reasons below before deciding what to practice."}</p>}
           <ul className="reason-list">{report.reasons.map(reason => <li key={reason}>{reason}</li>)}</ul><p className="eyebrow">{report.prediction}</p>
           {report.market && <dl className="stats-list">{[["RSI (14)", "rsi14"], ["ATR (14)", "atr14"], ["Relative volume", "relative_volume"], ["Annualized volatility", "volatility"]].map(([label,key]) => {
             const value = report.market?.technical[key]; return <div key={key}><dt>{label}</dt><dd>{typeof value === "number" ? key === "volatility" ? pct(value) : number(value) : "—"}</dd></div>;
@@ -154,7 +165,7 @@ export function Planner({ symbol, setSymbol, mode, pretrade = false }: ResearchP
             <p className="muted small">No independently validated news sentiment score is available.</p>
           </>}
           {report.candidate ? <div className="exercise"><h3>Candidate rule · {report.candidate.name}</h3>
-            <p>{report.candidate.entry}. {report.candidate.exit}</p><p>{report.candidate.regime} · {report.candidate.risk} research risk</p>
+            <p>{beginner ? "The rule matched because " : ""}{report.candidate.entry}. {report.candidate.exit}</p><p>{report.candidate.regime} · {report.candidate.risk} research risk</p>
             <p>Holdout net return {pct(report.candidate.holdout.net_return)} · Drawdown {pct(report.candidate.holdout.max_drawdown)} · Win rate {pct(report.candidate.holdout.win_rate)} · {report.candidate.holdout.trade_count} trades</p>
             <ul className="reason-list">{report.candidate.evidence_issues.map(issue => <li key={issue}>{issue}</li>)}</ul>
           </div> : <p className="muted">No candidate rule matched the latest completed session.</p>}
@@ -170,6 +181,7 @@ export function Planner({ symbol, setSymbol, mode, pretrade = false }: ResearchP
             <div><dt>Maximum affordable shares</dt><dd>{result.affordable_quantity}</dd></div><div><dt>Capital exposure</dt><dd>{pct(result.exposure)}</dd></div>
             <div><dt>Remaining after cost reserve</dt><dd>{inr(result.remaining_cash)}</dd></div><div><dt>Two-outcome break-even rate</dt><dd>{pct(result.break_even_probability)}</dd></div></dl>
           <p className="small muted">{result.probability_source ?? "Expectancy is unavailable without a complete outcome distribution."}</p>
+          {beginner && <p>If you bought {result.quantity} shares in this example, the purchase would cost {inr(result.gross_purchase)} before fees. The estimated round-trip cost is {inr(result.costs)}. The estimated result at the target is {inr(result.potential_profit)}, and the planned loss at the stop is {inr(result.planned_loss)}.</p>}
           <p className="small muted">{result.assumption}</p>
           {draft && result.quantity > 0 && result.quantity <= 10000 && <Link className="button secondary" href="/terminal/paper"
             onClick={() => window.sessionStorage.setItem("qe_paper_practice", JSON.stringify({ symbol: draft.symbol, shares: result.quantity, ...submitted }))}>Review simulated order</Link>}
@@ -188,7 +200,7 @@ type Exhibition = { data: DataSource; outcome: string; assumptions: string[];
   reports: { development: Runs; holdout: Runs; evidence_issues: string[]; double_fee_expectancy: number | null; parameter_sensitivity: { stop_pct: number; net_return: number | null; expectancy: number | null } }[] };
 
 
-export function StrategyLab({ symbol, setSymbol, mode }: ResearchProps) {
+export function StrategyLab({ symbol, setSymbol, mode, beginner = false }: ResearchProps & { beginner?: boolean }) {
   const catalogue = useQuery({ queryKey: ["strategies"], queryFn: () => api<Record<string, Rule>>("/strategies") });
   const [picked, setPicked] = useState(["breakout", "ema", "reversion"]);
   const [fee, setFee] = useState("10");
@@ -210,6 +222,7 @@ export function StrategyLab({ symbol, setSymbol, mode }: ResearchProps) {
     catch (error) { setError(error as Error); } finally { setBusy(false); }
   }
   return <><PageHeading title="Strategy lab" subtitle="Compare strategy rules under identical costs and execution assumptions." />
+    {beginner && <section className="panel inset study-card top-gap"><h2>What a backtest can tell you</h2><p className="muted">A backtest applies a rule to past prices. The holdout is a later period used to check how that rule performed after fees. A good result in one period can still fail later.</p><Link className="text-link" href="/terminal/academy?lesson=strategies">Review the strategy lesson</Link></section>}
     <form className="panel inset stack" onSubmit={run}><div className="form-fields auto"><SymbolSelect symbol={symbol} setSymbol={setSymbol} mode={mode} />
       <label>Capital (₹)<input type="number" min="1" max="100000000" required value={capital} onChange={event => setCapital(event.target.value)} /></label>
       <label>Fee per fill (bps)<input type="number" min="0" max="1000" required value={fee} onChange={event => setFee(event.target.value)} /></label>
@@ -244,7 +257,7 @@ type PredictionResult = { status: string; reason: string; version: string; data:
     permutation_importance?: Record<string, number>; holdout_policy?: { trades: number; net_return: number | null; cost_bps_per_side: number };
     samples: number; log_loss: number; baseline_log_loss: number; brier: number; baseline_brier: number;
     holdout_start: string; passes_holdout_screen: boolean; walk_forward_log_loss: number[]; reliability: { class: string; count: number; confidence: number; frequency: number }[] } | null };
-export function Prediction({ symbol, setSymbol, mode }: ResearchProps) {
+export function Prediction({ symbol, setSymbol, mode, beginner = false }: ResearchProps & { beginner?: boolean }) {
   const [horizon, setHorizon] = useState(5);
   const [algorithm, setAlgorithm] = useState("logistic");
   const history = useQuery({ queryKey: ["prediction-history", symbol, mode],
@@ -275,12 +288,15 @@ export function Prediction({ symbol, setSymbol, mode }: ResearchProps) {
     catch (error) { setError(error as Error); } finally { setBusy(false); }
   }
   return <><PageHeading title="Model evaluation" subtitle="Inspect how a calibrated baseline performed on later observations." />
+    {beginner && <section className="panel inset study-card top-gap"><h2>How to read a prediction result</h2>
+      <p className="muted">The models try to tell apart rising, falling and mostly unchanged prices. They are checked on later periods they did not train on. If the evidence is too weak, the app does not show a forecast.</p>
+      <p className="muted">Log loss and Brier score measure how well the model’s earlier probabilities matched what happened. Lower is better when comparing the same period and horizon.</p></section>}
     <form className="panel controls" onSubmit={run}><SymbolSelect symbol={symbol} setSymbol={setSymbol} mode={mode} /><label>Horizon<select value={horizon} onChange={event => setHorizon(Number(event.target.value))}>{[1, 5, 20].map(value => <option key={value} value={value}>{value} sessions</option>)}</select></label>
       <label>Model<select aria-label="Prediction model" value={algorithm} onChange={event => setAlgorithm(event.target.value)}><option value="logistic">Logistic regression</option><option value="xgboost">XGBoost</option><option value="lightgbm">LightGBM</option></select></label>
       <button className="button primary" disabled={busy}>{busy ? "Evaluating…" : "Evaluate model"}</button></form><Load pending={busy} error={error} />
     {result && <section className="panel inset top-gap"><span className="pill caution">{result.status}</span><h2 className="top-gap">{result.version}</h2><p>{result.reason}</p><p className="muted">{result.data.source} · {result.data.as_of} · {result.horizon} sessions · Sideways threshold ±{pct(result.threshold_return)}</p>
       {result.validation && <><dl className="stats-list"><div><dt>Historical holdout screen</dt><dd>{result.validation.passes_holdout_screen ? "Passed" : "Insufficient"}</dd></div><div><dt>Holdout start / observations</dt><dd>{result.validation.holdout_start} / {result.validation.samples}</dd></div><div><dt>Log loss / baseline</dt><dd>{number(result.validation.log_loss)} / {number(result.validation.baseline_log_loss)}</dd></div><div><dt>Multiclass Brier score / baseline</dt><dd>{number(result.validation.brier)} / {number(result.validation.baseline_brier)}</dd></div><div><dt>Walk-forward log loss</dt><dd>{result.validation.walk_forward_log_loss.map(number).join(" / ") || "—"}</dd></div></dl>
-        {result.validation.direction && <details open><summary>Directional accuracy and confusion matrix</summary>
+        {result.validation.direction && <details open={!beginner}><summary>Directional accuracy and confusion matrix</summary>
           <p className="muted small">Holdout {result.validation.holdout_start} to {result.validation.holdout_end}. Rows are observed classes and columns are predicted classes.</p>
           <dl className="stats-list"><div><dt>Directional accuracy / prevalence baseline</dt><dd>{pct(result.validation.direction.accuracy)} / {pct(result.validation.baseline_accuracy)}</dd></div>
           <div><dt>Balanced accuracy</dt><dd>{pct(result.validation.direction.balanced_accuracy)}</dd></div>
