@@ -371,7 +371,8 @@ test("sign-in from a protected feature returns to that feature and preserves pro
   await expect(page).toHaveURL(/\/terminal\/professional$/);
   await expect(page.getByText("Professional dashboard", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Sign out" }).click();
-  await page.locator('a[href="/terminal/prediction"]').click();
+  await expect(page).toHaveURL(/\/$/);
+  await page.getByRole("link", { name: /Model evaluation/ }).click();
   await page.getByRole("link", { name: "Sign in", exact: true }).click();
   await expect(page).toHaveURL(/next=%2Fterminal%2Fprediction/);
   await page.getByLabel("Email", { exact: true }).fill(email);
