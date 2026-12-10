@@ -6,6 +6,9 @@ if [[ -f .env ]]; then
   source ./.env
   set +a
 fi
+if [[ -n "${QUANTENGINE_OPENMP_DIR:-}" ]]; then
+  export DYLD_FALLBACK_LIBRARY_PATH="$QUANTENGINE_OPENMP_DIR${DYLD_FALLBACK_LIBRARY_PATH:+:$DYLD_FALLBACK_LIBRARY_PATH}"
+fi
 export PYTHONPATH=.:apps/api
 api_port="${QUANTENGINE_API_PORT:-8001}"
 web_port="${QUANTENGINE_WEB_PORT:-3000}"
@@ -13,7 +16,7 @@ export QUANTENGINE_ORIGINS="${QUANTENGINE_ORIGINS:-http://localhost:$web_port,ht
 export QUANTENGINE_API_URL="${QUANTENGINE_API_URL:-http://127.0.0.1:$api_port}"
 .venv/bin/alembic upgrade head
 npm --prefix apps/web run build
-.venv/bin/uvicorn quantengine.main:app --host 127.0.0.1 --port "$api_port" &
+.venv/bin/python -m uvicorn quantengine.main:app --host 127.0.0.1 --port "$api_port" &
 api_pid=$!
 trap 'kill "$api_pid" 2>/dev/null || true' EXIT
 for attempt in {1..50}; do

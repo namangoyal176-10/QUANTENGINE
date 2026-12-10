@@ -21,6 +21,12 @@ async function demo(page: Page) {
 test("demo dashboard, search, chart controls, watchlist and audited trade plan", async ({ page }) => {
   const errors: string[] = [];
   page.on("pageerror", error => errors.push(error.message));
+  page.on("console", message => {
+    if (message.type() === "error" && !/401 \(Unauthorized\)/.test(message.text())) errors.push(message.text());
+  });
+  page.on("response", response => {
+    if (response.status() >= 500) errors.push(`${response.status()} ${response.url()}`);
+  });
   await demo(page);
   await expect(page.getByText("₹1,00,000.00").first()).toBeVisible();
   await capture(page, "quantengine-terminal.png");
@@ -106,7 +112,7 @@ test("strategy comparison, model validation, optimization and replay", async ({ 
   await page.getByRole("button", { name: "Evaluate model" }).click();
   await expect(page.getByText("INSUFFICIENT PREDICTIVE EVIDENCE")).toBeVisible();
   await expect(page.getByText("Log loss / baseline")).toBeVisible();
-  await page.getByLabel("Model", { exact: true }).selectOption("xgboost");
+  await page.getByRole("combobox", { name: "Prediction model" }).selectOption("xgboost");
   await page.getByRole("button", { name: "Evaluate model" }).click();
   await expect(page.getByRole("heading", { name: "xgboost-purged-v2" })).toBeVisible();
   await expect(page.getByText("Log loss / baseline")).toBeVisible();
@@ -175,6 +181,12 @@ test("feature deep links, practice confirmation and conditional order lifecycle"
 test("all sidebar routes mount a workspace page", async ({ page }) => {
   const errors: string[] = [];
   page.on("pageerror", error => errors.push(error.message));
+  page.on("console", message => {
+    if (message.type() === "error" && !/401 \(Unauthorized\)/.test(message.text())) errors.push(message.text());
+  });
+  page.on("response", response => {
+    if (response.status() >= 500) errors.push(`${response.status()} ${response.url()}`);
+  });
   await demo(page);
   const nav = page.getByRole("navigation", { name: "Workspace" });
   const links = await nav.getByRole("link").evaluateAll(items => items.map(item => ({

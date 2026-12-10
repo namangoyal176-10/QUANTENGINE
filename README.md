@@ -51,7 +51,7 @@ The adapter reads completed daily candles, timestamped quote snapshots, recent h
 
 For password recovery, set `QUANTENGINE_PUBLIC_ORIGIN` to your exact frontend URL and fill the SMTP host, sender and optional login variables from `.env.example`. The provider must support implicit TLS, normally on port 465. Reset links expire after 30 minutes and each reset revokes existing sessions.
 
-The **AI Predictions** page runs the selected logistic regression or XGBoost model and saves historical evaluations. On macOS, XGBoost needs an ARM-compatible OpenMP library. Install Homebrew's `libomp` or set `DYLD_FALLBACK_LIBRARY_PATH` to an existing compatible library directory before startup. The local verification used the OpenMP library installed with Anaconda. For financial data, choose authorized historical CSV or private Upstox data when permitted. Synthetic tests exercise the pipeline only. Release of probabilities also requires independent prospective review.
+The **AI Predictions** page runs the selected logistic regression or XGBoost model and saves historical evaluations. On macOS, XGBoost needs an ARM-compatible OpenMP library. Install Homebrew's `libomp` or set `QUANTENGINE_OPENMP_DIR` to an existing compatible library directory before startup. The local verification used the OpenMP library installed with Anaconda. For financial data, choose authorized historical CSV or private Upstox data when permitted. Synthetic tests exercise the pipeline only. Release of probabilities also requires independent prospective review.
 
 ### Conditional paper orders
 
