@@ -1,11 +1,11 @@
 """Shared market dashboard for both workspace modes."""
 
 from collections import defaultdict
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from statistics import mean
 
 from fastapi import APIRouter, HTTPException, Request
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from engines import live_market, market_data
 from engines.indicators import technical
@@ -52,7 +52,7 @@ def observations(feed):
                 raise
             continue
         item = feed.metadata(symbol)
-        if item["kind"] == "equity" or symbol in live_market.BENCHMARKS:
+        if item["kind"] == "equity" or symbol in live_market.MAJOR_INDICES:
             result[symbol] = {
                 "price": rows[-1].close,
                 "change": rows[-1].close / rows[-2].close - 1,
@@ -62,6 +62,10 @@ def observations(feed):
                 "name": item["name"],
                 "sector": item["sector"],
                 "kind": item["kind"],
+                "previous_close": rows[-2].close,
+                "open": rows[-1].open,
+                "high": rows[-1].high,
+                "low": rows[-1].low,
                 "classification": "Demo Data" if feed.mode == "synthetic" else "Historical Data",
                 "regime": technical(rows)["regime"],
             }
@@ -89,7 +93,17 @@ def ranked(rows, *, timestamp, session):
         if row["sector"] not in ("Unclassified", "Unknown", ""):
             sectors[row["sector"]].append(row["change"])
     ordered = sorted(eligible, key=lambda row: row["change"])
+    by_value = sorted(
+        (row for row in eligible if row.get("volume")), key=lambda row: row["price"] * row["volume"], reverse=True
+    )
     return {
+        "breadth": {
+            "advancing": sum(row["change"] > 0 for row in eligible),
+            "declining": sum(row["change"] < 0 for row in eligible),
+            "unchanged": sum(row["change"] == 0 for row in eligible),
+        },
+        "active": by_value[:8],
+        "heatmap": sorted(eligible, key=lambda row: abs(row["change"]), reverse=True)[:36],
         "gainers": [row for row in reversed(ordered) if row["change"] > 0][:8],
         "losers": [row for row in ordered if row["change"] < 0][:8],
         "sectors": [
@@ -108,16 +122,27 @@ def dashboard(request: Request, mode: Mode = "synthetic"):
     engine = request.app.state.engine
     current_session = "unknown"
     data_status = "Disconnected"
-    calendar = stream = daily = news = metadata = {}
+    calendar = stream = daily = news = metadata = events = overview = {}
     quotes = {}
     accuracy = []
     if mode == "upstox" and authorized_upstox(account):
-        state = live_state.load(engine, owner, "calendar", "stream", "daily", "news", "metadata")
+        state = live_state.load(
+            engine, owner, "calendar", "stream", "daily", "news", "metadata", "overview", "events"
+        )
+        overview, events = state.get("overview", {}), state.get("events", {})
         calendar, stream, daily, news, metadata = (
             state.get(key, {}) for key in ("calendar", "stream", "daily", "news", "metadata")
         )
         current_session = live_market.phase(calendar, "NSE", now)
-        current_quotes = stream.get("quotes", {})
+        rest = overview.get("quotes", {})
+        current_quotes = dict(rest)
+        for symbol, row in stream.get("quotes", {}).items():
+            snapshot = rest.get(symbol, {})
+            exchange_open = live_market.phase(calendar, live_market.exchange_for(symbol), now) == "open"
+            if (
+                row["as_of"] >= snapshot.get("as_of", "") and exchange_open and live_state.connected(stream, now)
+            ) or not snapshot:
+                current_quotes[symbol] = {**row, "sparkline": snapshot.get("sparkline", [])}
         visible_symbols = set(current_quotes) | {item["symbol"] for item in daily.get("research", [])}
         with transaction(engine) as db:
             instruments = {
@@ -125,13 +150,13 @@ def dashboard(request: Request, mode: Mode = "synthetic"):
                 for row in db.scalars(select(MarketInstrument).where(MarketInstrument.symbol.in_(visible_symbols)))
             }
         for symbol, item in current_quotes.items():
-            fallback = live_market.BENCHMARKS.get(symbol, (symbol, None))[0]
+            fallback = live_market.MAJOR_INDICES.get(symbol, symbol)
             instrument = instruments.get(
                 symbol,
                 {
                     "name": fallback,
                     "sector": "Unclassified",
-                    "kind": "index" if symbol in live_market.BENCHMARKS else "equity",
+                    "kind": "index" if symbol in live_market.MAJOR_INDICES else "equity",
                 },
             )
             quotes[symbol] = {**live_state.quote_view(item, calendar, stream, symbol, now), **instrument}
@@ -139,15 +164,15 @@ def dashboard(request: Request, mode: Mode = "synthetic"):
             for item in daily.get("research", []):
                 symbol = item["symbol"]
                 stamp = observation_date(quotes.get(symbol, {}).get("as_of", ""))
-                if stamp > daily["as_of"]:
+                if stamp >= daily["as_of"]:
                     continue
-                name = live_market.BENCHMARKS.get(symbol, (symbol, None))[0]
+                name = live_market.MAJOR_INDICES.get(symbol, symbol)
                 info = instruments.get(
                     symbol,
                     {
                         "name": name,
                         "sector": "Unclassified",
-                        "kind": "index" if symbol in live_market.BENCHMARKS else "equity",
+                        "kind": "index" if symbol in live_market.MAJOR_INDICES else "equity",
                     },
                 )
                 quotes[symbol] = {
@@ -169,6 +194,23 @@ def dashboard(request: Request, mode: Mode = "synthetic"):
         (observation_date(row["as_of"]) for row in quotes.values() if row["classification"] != "Disconnected"),
         default=None,
     )
+    with transaction(engine) as db:
+        listed = dict(
+            db.execute(
+                select(MarketInstrument.exchange, func.count())
+                .where(MarketInstrument.kind == "equity")
+                .group_by(MarketInstrument.exchange)
+            ).all()
+        )
+    ranked_view = ranked(quotes, timestamp=observation, session=current_session)
+    for value in quotes.values():
+        if value.get("previous_close"):
+            value["points"] = value["price"] - value["previous_close"]
+    recent_news = [
+        article
+        for article in news.get("items", [])
+        if datetime.fromisoformat(article["as_of"]) >= now - timedelta(days=7)
+    ]
     return {
         "mode": mode,
         "market_status": live_market.SESSION_LABELS[current_session],
@@ -180,10 +222,20 @@ def dashboard(request: Request, mode: Mode = "synthetic"):
         "holiday": calendar.get("exchanges", {}).get("NSE", {}).get("holiday"),
         "benchmarks": [
             {"symbol": symbol, "name": name, "quote": quotes.get(symbol)}
-            for symbol, (name, _) in live_market.BENCHMARKS.items()
+            for symbol, name in live_market.MAJOR_INDICES.items()
         ],
-        **ranked(quotes, timestamp=observation, session=current_session),
-        "news": news.get("items", []),
+        **ranked_view,
+        "universe": "Verified Nifty constituents, core symbols and configured watchlist"
+        if mode == "upstox"
+        else "Available authorized CSV instruments"
+        if mode == "historical"
+        else "Synthetic demonstration instruments",
+        "catalogue_counts": listed,
+        "watchlist": [{"symbol": symbol, "quote": quotes.get(symbol)} for symbol in account.watchlist],
+        "events": events.get("items", []),
+        "news": recent_news,
+        "news_failed": bool(news.get("refresh_failed")),
+        "snapshot_failed": bool(overview) and not overview.get("successful"),
         "news_refreshed": news.get("saved_at"),
         "daily": daily or None,
         "forecast_accuracy": accuracy,

@@ -302,7 +302,7 @@ def test_catalogue_search_through_synced_company_and_coverage(app, monkeypatch):
             "sector": "Banking",
         }
     }
-    monkeypatch.setattr(catalogue, "download_master", lambda: items)
+    monkeypatch.setattr(catalogue, "download_master", lambda exchange="NSE": items if exchange == "NSE" else {})
     monkeypatch.setattr(
         catalogue, "download_constituents", lambda: {"NIFTY100": {items["AXISBANK"]["instrument_key"]: "Banking"}}
     )
@@ -536,3 +536,44 @@ def test_optional_oauth_state_is_bound_to_browser_and_consumed_once(app, monkeyp
             client.get(callback, headers={"Cookie": f"qe_oauth_google={flow_cookie}"}).headers["location"]
             == "/login?oauth_error=invalid"
         )
+
+
+def test_owner_defaults_to_private_source_and_can_explicitly_choose_demo(app, monkeypatch):
+    with TestClient(app, headers=HEADERS) as owner, TestClient(app, headers=HEADERS) as other:
+        register(owner, "feed-owner-choice")
+        register(other, "other-feed-choice")
+        monkeypatch.setenv("QUANTENGINE_UPSTOX_OWNER_ID", owner.get("/auth/me").json()["workspace_id"])
+        monkeypatch.setenv("QUANTENGINE_UPSTOX_ACCESS_TOKEN", "fixture-key")
+        assert owner.get("/market-integrations").json() == {"upstox": True, "preferred": "upstox"}
+        assert other.get("/market-integrations").json() == {"upstox": False, "preferred": "synthetic"}
+        assert other.put("/market-data/preference", json={"source": "upstox"}).status_code == 403
+        assert owner.put("/market-data/preference", json={"source": "synthetic"}).is_success
+        assert owner.get("/market-integrations").json()["preferred"] == "synthetic"
+
+
+def test_historical_paper_replay_uses_frozen_authorized_next_open(app):
+    from engines.market_data import demo_candles
+
+    rows = demo_candles("INFY")[-60:]
+    csv_text = "date,open,high,low,close,volume\n" + "\n".join(
+        f"{row.date},{row.open},{row.high},{row.low},{row.close},{row.volume}" for row in rows
+    )
+    with TestClient(app, headers=HEADERS) as owner, TestClient(app, headers=HEADERS) as other:
+        register(owner, "historical-replay")
+        register(other, "other-historical-replay")
+        assert owner.post(
+            "/market-data/imports",
+            json={"symbol": "INFY", "source": "Authorized test fixture", "content": csv_text, "authorized": True},
+        ).is_success
+        result = owner.post("/replays", json={"symbol": "INFY", "mode": "historical", "length": 15})
+        assert result.status_code == 201, result.text
+        replay = result.json()
+        assert replay["price_source"] == "Authorized test fixture"
+        assert replay["candles"][-1]["date"] == rows[-16].date
+        assert other.get(f"/replays/{replay['id']}").status_code == 404
+        route = f"/replays/{replay['id']}"
+        assert owner.put(f"{route}/order", json={"side": "buy", "shares": 1}).is_success
+        updated = owner.post(f"{route}/advance?expected_remaining=15").json()
+        assert updated["candles"][-1]["date"] == rows[-15].date
+        assert Decimal(updated["events"][0]["price"]) == Decimal(str(rows[-15].open)).quantize(Decimal(".01"))
+        assert owner.get("/paper").json()["cash"] == "100000.00"

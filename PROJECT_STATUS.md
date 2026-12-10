@@ -47,3 +47,10 @@ Public actionable trade recommendations, unvalidated probability releases, real-
 - New accounts accept terms and select Beginner or Professional mode. Wallet initialization is fixed at ₹1,00,000 for new accounts. Existing balances, data, and mode preferences are preserved.
 - The profile menu includes account details, mode switching, password change, and logout. Strategy presets and new model evaluation histories are scoped per account.
 - Email verification and recovery use configured SMTP. Google and GitHub use verified identities and a one-time browser-bound authorization flow with PKCE when their backend credentials are set. Live SMTP delivery and third-party OAuth providers still require deployment configuration and a live acceptance check.
+
+## Live Market index and news repair
+
+- Corrected owner source selection. A newly signed-in configured owner defaults to private Upstox, while explicit source preferences are saved per account. Provider failure keeps the selected source and shows freshness and availability explicitly.
+- Expanded Live Market to 15 index cards resolved from the Upstox NSE and BSE masters, added intraday sparklines and chart links, and added sample breadth, heatmap, volume-ranked views, a watchlist and venue catalogue filters.
+- Authorized Upstox headlines and official RBI press releases refresh periodically with deduplication, search and category filters. Article facts and rule-based sentiment interpretations appear separately. Exchange holidays and tracked company actions are listed when supplied.
+- Daily research shows its source date, generated time, index trends, volatility and research limitations. Uploaded historical CSV and owner-authorized Upstox candles can drive isolated virtual replay without affecting the existing synthetic paper ledger.

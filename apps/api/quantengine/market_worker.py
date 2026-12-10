@@ -16,7 +16,7 @@ from engines import catalogue, live_market, market_data, prediction, upstox
 from engines.backtesting import signal
 from engines.financial_math import TradePlan, calculate, money
 from engines.indicators import technical
-from quantengine import forecasts, live_state
+from quantengine import forecasts, live_state, market_overview
 from quantengine.db import Account, MarketInstrument, ShadowForecast, engine, find_account, transaction
 from quantengine.market_workspace import authorized_upstox, fallback, refresh_catalogue
 
@@ -205,7 +205,7 @@ def proposed_plan(rows, stats):
 
 def daily_research(database, owner, completed, cutoff, items, symbols, previous):
     current = (
-        {row["symbol"]: row for row in previous.get("research", [])}
+        {row["symbol"]: row for row in previous.get("research", []) if "volatility" in row}
         if previous.get("as_of") == str(completed)
         else {}
     )
@@ -261,6 +261,11 @@ def daily_research(database, owner, completed, cutoff, items, symbols, previous)
             "close": rows[-1].close,
             "change": rows[-1].close / rows[-2].close - 1,
             "volume": rows[-1].volume,
+            "previous_close": rows[-2].close,
+            "open": rows[-1].open,
+            "high": rows[-1].high,
+            "low": rows[-1].low,
+            "volatility": stats["volatility"],
             "regime": stats["regime"],
             "rules": rules,
             "hypothetical": proposed_plan(rows, stats) if rules and items[symbol]["kind"] == "equity" else None,
@@ -278,6 +283,7 @@ def daily_research(database, owner, completed, cutoff, items, symbols, previous)
         return previous
     return {
         "as_of": str(completed),
+        "generated_at": datetime.now(UTC).isoformat(),
         "research": list(current.values()),
         "expected": len(symbols),
         "alerts": [
@@ -288,54 +294,66 @@ def daily_research(database, owner, completed, cutoff, items, symbols, previous)
     }
 
 
-def fetch_news():
-    articles = {}
-    available = False
-    for symbol in ("NIFTY50", "RELIANCE", "INFY", "TCS"):
-        try:
-            headlines = upstox.headlines(symbol)
-            available = True
-            articles.update({item["url"]: item for item in headlines})
-        except (LookupError, TypeError):
-            continue
-    if not available:
-        raise LookupError("Upstox headlines are unavailable")
-    return sorted(articles.values(), key=lambda item: item["as_of"], reverse=True)[:12]
-
-
 def synchronize(database, owner, stop):
-    states = live_state.load(database, owner, "daily", "metadata", "news")
+    states = live_state.load(database, owner, "daily", "metadata", "news", "overview", "events")
     while not stop.is_set():
         now = datetime.now(UTC)
         day = now.astimezone(market_data.EXCHANGE_TIMEZONE).date()
         try:
-            today = calendar_for(day)
-            live_state.save(
-                database,
-                owner,
-                "calendar",
-                {"date": str(day), "exchanges": today, "refreshed_at": now.isoformat()},
-            )
-            if states.get("metadata", {}).get("date") != str(day):
+            try:
+                today = calendar_for(day)
+                live_state.save(
+                    database,
+                    owner,
+                    "calendar",
+                    {"date": str(day), "exchanges": today, "refreshed_at": now.isoformat()},
+                )
+            except (LookupError, ValueError, TypeError, KeyError, OSError, OverflowError):
+                today = None
+                LOG.warning("Exchange calendar unavailable. Market status may be unknown.")
+            prior_metadata = states.get("metadata", {})
+            if prior_metadata.get("date") != str(day) or prior_metadata.get("catalogue_version") != 2:
                 try:
                     items = catalogue.download_master()
+                    try:
+                        items.update(catalogue.download_master("BSE"))
+                    except LookupError:
+                        LOG.warning("BSE master refresh failed. Keeping the previous BSE catalogue.")
                     memberships = catalogue.download_constituents()
                     refresh_catalogue(database, items, memberships)
-                    states["metadata"] = {"date": str(day), "available_indexes": sorted(memberships)}
+                    states["metadata"] = {
+                        "date": str(day),
+                        "catalogue_version": 2,
+                        "available_indexes": sorted(memberships),
+                    }
                     live_state.save(database, owner, "metadata", states["metadata"])
                 except LookupError:
                     LOG.warning("Instrument master refresh failed. Keeping the last successful catalogue.")
+            instruments, symbols = instrument_map(database, owner)
+            overview = market_overview.collect_quotes(instruments, states.get("overview", {}).get("quotes", {}))
+            states["overview"] = overview
+            live_state.save(database, owner, "overview", overview)
             recent_news = states.get("news", {})
-            if recent_news.get("slot") != int(now.timestamp()) // 900 or not recent_news.get("items"):
+            if (
+                recent_news.get("slot") != int(now.timestamp()) // 900
+                or not recent_news.get("items")
+                or recent_news.get("format") != 2
+            ):
                 try:
-                    news = fetch_news()
-                    states["news"] = {"items": news, "slot": int(now.timestamp()) // 900}
+                    news = market_overview.collect_news(instruments, symbols)
+                    states["news"] = {"items": news, "format": 2, "slot": int(now.timestamp()) // 900}
                     live_state.save(database, owner, "news", states["news"])
                 except (LookupError, TypeError):
-                    pass
-            completed, cutoff = session_bounds(now, today)
+                    live_state.save(database, owner, "news", {**recent_news, "refresh_failed": True})
+            if states.get("events", {}).get("date") != str(day):
+                try:
+                    events = market_overview.upcoming_events(instruments, symbols, day)
+                    states["events"] = {"date": str(day), "items": events}
+                    live_state.save(database, owner, "events", states["events"])
+                except (LookupError, TypeError):
+                    LOG.warning("Market events unavailable. Keeping the previous calendar.")
+            completed, cutoff = session_bounds(now, today) if today else (None, None)
             if completed:
-                instruments, symbols = instrument_map(database, owner)
                 bse_slots = today["BSE"]["slots"]
                 if completed < day or (
                     bse_slots and now >= datetime.fromisoformat(bse_slots[-1]["closes"]) + timedelta(minutes=15)
@@ -343,7 +361,9 @@ def synchronize(database, owner, stop):
                     symbols.append("SENSEX")
                 daily = states.get("daily", {})
                 updated = daily_research(database, owner, completed, cutoff, instruments, symbols, daily)
-                if updated != daily:
+                if {k: v for k, v in updated.items() if k != "generated_at"} != {
+                    k: v for k, v in daily.items() if k not in {"generated_at", "saved_at"}
+                }:
                     live_state.save(database, owner, "daily", updated)
                     states["daily"] = updated
         except (LookupError, ValueError, TypeError, KeyError, OSError, OverflowError):

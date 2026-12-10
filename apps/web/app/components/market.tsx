@@ -16,13 +16,13 @@ export function SymbolSelect({ symbol, setSymbol, tradable = false, mode = "synt
 }) {
   const [query, setQuery] = useState("");
   const effectiveQuery = useDeferredValue(query);
-  const demoOnly = tradable || mode === "synthetic";
+  const demoOnly = mode === "synthetic";
   const instruments = useQuery({ queryKey: ["catalogue", "select", demoOnly, effectiveQuery],
     queryFn: () => api<Catalogue>(`/market-data/catalogue?q=${encodeURIComponent(effectiveQuery)}&demo_only=${demoOnly}&limit=40`) });
   const list = instruments.data?.items.filter(item => !tradable || item.kind === "equity") ?? [];
   const visibleSymbol = tradable && symbol === "NIFTY50" ? "RELIANCE" : symbol;
   return <div className="stack" style={{ gap: 6 }}>
-    {!demoOnly && <label>Search company<input value={query} placeholder="Name or NSE symbol" onChange={event => setQuery(event.target.value)} /></label>}
+    {!demoOnly && <label>Search company<input value={query} placeholder="Name, NSE or BSE symbol" onChange={event => setQuery(event.target.value)} /></label>}
     <label>Instrument<select value={visibleSymbol} onChange={event => setSymbol(event.target.value)}>
       {!list.some(item => item.symbol === visibleSymbol) && <option value={visibleSymbol}>{visibleSymbol}</option>}
       {list.map(item => <option key={item.symbol} value={item.symbol}>{item.symbol} · {item.name}</option>)}</select></label>

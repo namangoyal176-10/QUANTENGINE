@@ -77,6 +77,7 @@ class Replay(Base):
     id: Mapped[str] = mapped_column(String(32), primary_key=True)
     symbol: Mapped[str] = mapped_column(String(20))
     seed: Mapped[str] = mapped_column(String(32))
+    authorized_observations: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     cursor: Mapped[int] = mapped_column(Integer)
     first: Mapped[int] = mapped_column(Integer)
     stop: Mapped[int] = mapped_column(Integer)

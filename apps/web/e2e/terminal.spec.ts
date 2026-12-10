@@ -378,6 +378,9 @@ test("shared Live Market workspace keeps demos separate from private provider da
   await expect(page.getByRole("heading", { name: "Live Market" })).toBeVisible();
   await expect(page.getByText("Demo Data", { exact: true })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Top gainers" })).toBeVisible();
+  await page.getByRole("button", { name: "Open Nifty 50 chart" }).click();
+  await expect(page.getByRole("img", { name: "Daily candlestick and volume chart" })).toBeVisible();
+  await page.getByRole("link", { name: "Live Market", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Prediction monitoring" })).toBeVisible();
   await page.getByLabel("Research data").selectOption("upstox");
   await expect(page.getByText("Disconnected", { exact: true })).toBeVisible();
@@ -435,4 +438,48 @@ test("mandatory auth, incorrect password, responsive registration and logout his
   await expect(page).toHaveURL(/\/terminal\/beginner$/);
   expect((await page.context().cookies()).find(cookie => cookie.name === "qe_session")?.expires).toBeGreaterThan(0);
   expect((await page.request.get("/api/paper")).status()).toBe(200);
+});
+
+test("private market presentation refreshes quote status and filters authorized news", async ({ page }) => {
+  await createWorkspace(page);
+  await page.route("**/api/market-integrations", route => route.fulfill({
+    json: { upstox: true, preferred: "upstox" },
+  }));
+  let snapshots = 0;
+  await page.route("**/api/live-market?mode=upstox", async route => {
+    const response = await route.fetch();
+    const data = await response.json();
+    snapshots += 1;
+    data.authorized = true;
+    data.data_status = snapshots === 1 ? "Delayed Data" : "Historical Data";
+    data.market_status = snapshots === 1 ? "Market Open" : "Market Closed";
+    data.news = [
+      { title: "Company releases quarterly results", url: "https://example.com/earnings", publisher: "Test Publisher",
+        as_of: "2026-12-10T10:20:00+05:30", category: "Earnings", sentiment: "Neutral",
+        companies: ["INFY"], sectors: ["Technology"], evidence: [] },
+      { title: "Official policy announcement", url: "https://example.com/policy", publisher: "Test Publisher",
+        as_of: "2026-12-10T11:00:00+05:30", category: "RBI", sentiment: "Insufficient evidence" },
+    ];
+    data.benchmarks[0].quote = {
+      price: 100, change: 0.01, points: 1, previous_close: 99, open: 99, high: 101, low: 98,
+      as_of: "2026-12-10T15:30:00+05:30", source: "Test snapshot", classification: data.data_status,
+      sparkline: [{ as_of: "2026-12-10T14:45:00+05:30", value: 99 }, { as_of: "2026-12-10T15:30:00+05:30", value: 100 }],
+    };
+    await route.fulfill({ response, json: data });
+  });
+  await page.goto("/terminal/live-market");
+  await expect(page.getByLabel("Research data")).toHaveValue("upstox");
+  await expect(page.getByRole("img", { name: "Nifty 50 intraday sparkline" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Major Indian indices" })).toBeVisible();
+  await expect(page.getByText("Market Open", { exact: true })).toBeVisible();
+  await page.getByLabel("News category").selectOption("RBI");
+  await expect(page.getByRole("link", { name: "Official policy announcement" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Company releases quarterly results" })).toHaveCount(0);
+  await page.getByLabel("News category").selectOption("");
+  await page.getByLabel("Search news").fill("Technology");
+  await expect(page.getByRole("link", { name: "Company releases quarterly results" })).toBeVisible();
+  await expect(page.getByText("Market Closed", { exact: true })).toBeVisible({ timeout: 18000 });
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+  await expect(page.getByRole("heading", { name: "Daily market outlook" })).toBeVisible();
 });

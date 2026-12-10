@@ -41,6 +41,7 @@ export function DataSettings({ symbol, setSymbol, mode, setMode, openMarket, wor
   const [query, setQuery] = useState("");
   const search = useDeferredValue(query);
   const [sector, setSector] = useState("");
+  const [exchange, setExchange] = useState("");
   const [index, setIndex] = useState("");
   const worker = useLiveMarket("upstox", Boolean(status.data?.upstox));
   const [offset, setOffset] = useState(0);
@@ -51,8 +52,8 @@ export function DataSettings({ symbol, setSymbol, mode, setMode, openMarket, wor
   const [message, setMessage] = useState("");
   const [error, setError] = useState<Error | null>(null);
   const [result, setResult] = useState<ProviderResult>();
-  const catalogue = useQuery({ queryKey: ["catalogue", "settings", search, sector, index, offset],
-    queryFn: () => api<Catalogue>(`/market-data/catalogue?${new URLSearchParams({ q: search, sector, index, offset: String(offset), limit: "20" })}`) });
+  const catalogue = useQuery({ queryKey: ["catalogue", "settings", search, sector, index, exchange, offset],
+    queryFn: () => api<Catalogue>(`/market-data/catalogue?${new URLSearchParams({ q: search, sector, index, exchange, offset: String(offset), limit: "20" })}`) });
   async function perform(operation: () => Promise<void>) {
     setBusy(true); setError(null); setMessage("");
     try { await operation(); }
@@ -138,13 +139,13 @@ export function DataSettings({ symbol, setSymbol, mode, setMode, openMarket, wor
           <div><dt>Zero-volume sessions</dt><dd>{item.quality.zero_volume_sessions}</dd></div>
           <div><dt>Close moves over 18%, review for corporate actions</dt><dd>{item.quality.large_close_moves}</dd></div></dl></details>)}
     </section>}
-    <section className="panel inset top-gap"><div className="block-heading"><div><h2>NSE instrument catalogue</h2>
+    <section className="panel inset top-gap"><div className="block-heading"><div><h2>NSE and BSE instrument catalogue</h2>
       <p>{status.data?.catalogue_count ?? "—"} instruments · Last refresh {time(status.data?.catalogue_synced_at)}</p></div>
       <button className="button secondary" disabled={busy || !status.data?.csv_enabled} onClick={() => void perform(async () => {
         const refreshed = await api<{ instruments: number }>("/market-data/catalogue/refresh", "POST");
         setMessage(`Refreshed ${refreshed.instruments} NSE instruments.`); await client.invalidateQueries({ queryKey: ["catalogue"] });
       })}>Refresh instrument master</button></div>
-      <div className="controls"><label>Find company or symbol<input value={query} onChange={event => { setQuery(event.target.value); setOffset(0); }} /></label>
+      <div className="controls"><label>Exchange<select value={exchange} onChange={event => { setExchange(event.target.value); setOffset(0); }}><option value="">All exchanges</option><option>NSE</option><option>BSE</option></select></label><label>Find company or symbol<input value={query} onChange={event => { setQuery(event.target.value); setOffset(0); }} /></label>
         <label>Sector<select value={sector} onChange={event => { setSector(event.target.value); setOffset(0); }}><option value="">All sectors</option>
           {catalogue.data?.sectors.map(item => <option key={item}>{item}</option>)}</select></label>
         <label>Index membership<select value={index} onChange={event => { setIndex(event.target.value); setOffset(0); }}>

@@ -14,6 +14,7 @@ from zoneinfo import ZoneInfo
 import httpx
 
 from engines.market_data import Candle
+from engines.news_intelligence import clean
 
 KEYS = {
     "NIFTY50": "NSE_INDEX|Nifty 50",
@@ -131,7 +132,12 @@ def history(symbol, *, instrument_key=None, refresh=False, completed_through=Non
 def _quote(symbol, key, token, _cache_window):
     try:
         payload = _data("market-quote/quotes", token, {"instrument_key": key})
-        row = payload[key.replace("|", ":", 1)] if key.startswith("NSE_INDEX|") else payload[f"NSE_EQ:{symbol}"]
+        row = next(
+            (row for row in payload.values() if row.get("instrument_token") == key),
+            payload.get(key.replace("|", ":", 1)) or payload.get(f"NSE_EQ:{symbol}"),
+        )
+        if row is None:
+            raise ValueError("instrument not returned")
         price = float(row["last_price"])
         stamp = datetime.fromtimestamp(int(row["last_trade_time"]) / 1000, UTC)
         if not math.isfinite(price) or price <= 0 or not 0 <= (datetime.now(UTC) - stamp).total_seconds():
@@ -164,9 +170,12 @@ def snapshot(symbol, instrument_key=None):
 
 
 @lru_cache(maxsize=72)
-def _headlines(key, token, _cache_window):
+def _news_batch(keys, token, _cache_window):
     payload = _data(
-        "news", token, {"category": "instrument_keys", "instrument_keys": key, "page_size": 8}, version=2
+        "news",
+        token,
+        {"category": "instrument_keys", "instrument_keys": ",".join(keys), "page_size": 50},
+        version=2,
     )
     if isinstance(payload, list):
         payload = {
@@ -174,30 +183,49 @@ def _headlines(key, token, _cache_window):
         }
     if not isinstance(payload, dict):
         raise TypeError("Upstox news did not match its expected format")
-    articles = []
-    stories = payload.get(key, [])
-    if not isinstance(stories, list):
-        raise TypeError("Upstox stories did not match the expected format")
-    for row in stories:
-        try:
-            url, title = str(row["article_link"]), str(row["heading"]).strip()
-            parsed = urlsplit(url)
-            if parsed.scheme != "https" or not parsed.hostname or not title:
-                continue
-            when = datetime.fromtimestamp(int(row["published_time"]) / 1000, UTC)
-            if when <= datetime.now(UTC):
-                articles.append(
-                    {"title": title[:300], "url": url, "as_of": when.isoformat(), "source": "Upstox News"}
-                )
-        except (KeyError, ValueError, TypeError, OverflowError, OSError):
+    result = {}
+    for key in keys:
+        articles = []
+        stories = payload.get(key, [])
+        if not isinstance(stories, list):
             continue
-    return articles
+        for row in stories:
+            try:
+                url, title = str(row["article_link"]), clean(row["heading"], 300)
+                parsed = urlsplit(url)
+                if parsed.scheme != "https" or not parsed.hostname or parsed.username or not title:
+                    continue
+                when = datetime.fromtimestamp(int(row["published_time"]) / 1000, UTC)
+                if when <= datetime.now(UTC):
+                    publisher = clean(row.get("publisher"), 120) or (
+                        "Upstox" if parsed.hostname in {"upstox.com", "www.upstox.com"} else None
+                    )
+                    articles.append(
+                        {
+                            "title": title,
+                            "url": url,
+                            "as_of": when.isoformat(),
+                            "source": "Upstox News",
+                            "publisher": publisher,
+                            "domain": parsed.hostname,
+                            "summary": clean(row.get("summary"), 700),
+                        }
+                    )
+            except (KeyError, ValueError, TypeError, OverflowError, OSError):
+                continue
+        result[key] = articles
+    return result
+
+
+def news_batch(keys):
+    return _news_batch(
+        tuple(sorted(set(keys))), os.environ["QUANTENGINE_UPSTOX_ACCESS_TOKEN"], int(time.time()) // 900
+    )
 
 
 def headlines(symbol, instrument_key=None):
-    return _headlines(
-        instrument_key or KEYS[symbol], os.environ["QUANTENGINE_UPSTOX_ACCESS_TOKEN"], int(time.time()) // 900
-    )
+    key = instrument_key or KEYS[symbol]
+    return news_batch([key]).get(key, [])[:8]
 
 
 @lru_cache(maxsize=72)
@@ -333,3 +361,76 @@ def stream_url():
     ):
         raise LookupError("Upstox returned an invalid WebSocket endpoint")
     return url
+
+
+def full_quotes(keys):
+    """Return instrument-keyed snapshots, using provider trade time rather than request time."""
+    key_set = set(keys)
+    output = {}
+    payload = _data(
+        "market-quote/quotes",
+        os.environ["QUANTENGINE_UPSTOX_ACCESS_TOKEN"],
+        {"instrument_key": ",".join(sorted(key_set))},
+    )
+    if not isinstance(payload, dict):
+        raise TypeError("Upstox returned an invalid snapshot")
+    now = datetime.now(UTC)
+    for row in payload.values():
+        try:
+            key = row["instrument_token"]
+            moment = datetime.fromtimestamp(int(row["last_trade_time"]) / 1000, UTC)
+            price = float(row["last_price"])
+            if key not in key_set or moment > now or not math.isfinite(price) or price <= 0:
+                continue
+            points = float(row["net_change"])
+            previous = price - points
+            if not math.isfinite(previous) or previous <= 0:
+                previous = None
+            bar = row.get("ohlc") or {}
+            day = moment.astimezone(EXCHANGE_TZ).date()
+            candle_day = datetime.fromtimestamp(int(bar.get("ts", 0)) / 1000, UTC).astimezone(EXCHANGE_TZ).date()
+            fields = {name: float(bar.get(name, 0)) for name in ("open", "high", "low", "close")}
+            candle = Candle(str(day), **fields, volume=int(bar.get("volume") or 0))
+            if candle_day == day:
+                candle.validate()
+            output[key] = {
+                "price": price,
+                "as_of": moment.isoformat(),
+                "previous_close": previous,
+                "change": price / previous - 1 if previous else None,
+                "volume": max(0, int(row.get("volume") or 0)),
+                "bar": fields if candle_day == day else None,
+                "rest_snapshot": True,
+                "stream_update": False,
+            }
+        except (KeyError, ValueError, TypeError, OverflowError, OSError):
+            continue
+    return output
+
+
+@lru_cache(maxsize=96)
+def _sparkline(key, day, token, _window):
+    escaped = quote(key, safe="")
+    if day == datetime.now(EXCHANGE_TZ).date().isoformat():
+        path = f"historical-candle/intraday/{escaped}/minutes/15"
+    else:
+        path = f"historical-candle/{escaped}/minutes/15/{day}/{day}"
+    payload = _data(path, token)
+    now = datetime.now(UTC)
+    points = {}
+    for stamp, _, _, _, closed, *_ in payload["candles"]:
+        when = datetime.fromisoformat(stamp)
+        price = float(closed)
+        if (
+            when.tzinfo
+            and when <= now
+            and str(when.astimezone(EXCHANGE_TZ).date()) == day
+            and math.isfinite(price)
+            and price > 0
+        ):
+            points[when.isoformat()] = price
+    return [{"as_of": stamp, "value": value} for stamp, value in sorted(points.items())][-40:]
+
+
+def sparkline(key, day):
+    return _sparkline(key, day, os.environ["QUANTENGINE_UPSTOX_ACCESS_TOKEN"], int(time.time()) // 900)

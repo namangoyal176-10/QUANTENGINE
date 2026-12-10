@@ -16,6 +16,29 @@ BENCHMARKS = {
     "NIFTYBANK": ("Bank Nifty", "NSE_INDEX|Nifty Bank"),
     "SENSEX": ("Sensex", "BSE_INDEX|SENSEX"),
 }
+MAJOR_INDICES = {
+    "NIFTY50": "Nifty 50",
+    "SENSEX": "Sensex",
+    "NIFTYBANK": "Bank Nifty",
+    "NIFTYNEXT50": "Nifty Next 50",
+    "NIFTY100": "Nifty 100",
+    "NIFTY500": "Nifty 500",
+    "NIFTYMIDCAP100": "Nifty Midcap 100",
+    "NIFTYSMALLCAP100": "Nifty Smallcap 100",
+    "NIFTYFINANCIAL": "Fin Nifty",
+    "INDIAVIX": "India VIX",
+    "NIFTYIT": "Nifty IT",
+    "NIFTYAUTO": "Nifty Auto",
+    "NIFTYPHARMA": "Nifty Pharma",
+    "NIFTYMETAL": "Nifty Metal",
+    "NIFTYFMCG": "Nifty FMCG",
+}
+
+
+def exchange_for(symbol):
+    return "BSE" if symbol == "SENSEX" or symbol.startswith("BSE.") else "NSE"
+
+
 SESSION_LABELS = {"open": "Market Open", "pre_open": "Pre-open", "closed": "Market Closed", "unknown": "Unknown"}
 FRESH_SECONDS = 60
 DELAYED_SECONDS = 900
@@ -141,6 +164,7 @@ def decode(frame, now, subscribed):
         change = tick.ltp / tick.cp - 1 if math.isfinite(tick.cp) and tick.cp > 0 else None
         result[subscribed[key]] = {
             "price": tick.ltp,
+            "previous_close": tick.cp if math.isfinite(tick.cp) and tick.cp > 0 else None,
             "as_of": stamp.isoformat(),
             "change": change if change is not None and math.isfinite(change) else None,
             "volume": item.vtt if branch == "marketFF" and item.vtt > 0 else None,

@@ -90,7 +90,7 @@ export function Terminal({ page, lesson, initialSession }: { page: string; lesso
   }
 
   const integrations = useQuery({ queryKey: ["market-integrations"], enabled: Boolean(session.data && !session.data.demo),
-    queryFn: () => api<{ upstox: boolean }>("/market-integrations") });
+    queryFn: () => api<{ upstox: boolean; preferred: string }>("/market-integrations") });
   const [symbol, setSymbol] = useState("RELIANCE");
   const [mode, setMode] = useState("synthetic");
   const [preferencesReady, setPreferencesReady] = useState(false);
@@ -124,13 +124,15 @@ export function Terminal({ page, lesson, initialSession }: { page: string; lesso
   }
   useEffect(() => {
     const existing = window.sessionStorage.getItem("qe_selected_symbol");
-    const rememberedMode = window.sessionStorage.getItem("qe_research_mode");
+    if (integrations.isPending) return;
+    const preferred = integrations.data?.preferred ?? "upstox";
+    const rememberedMode = window.sessionStorage.getItem(`qe_source:${initialSession.workspace_id}`);
     queueMicrotask(() => {
       if (existing) setSymbol(existing);
       setPreferencesReady(true);
-      if (rememberedMode && ["historical", "upstox", "synthetic"].includes(rememberedMode)) setMode(rememberedMode);
+      setMode(rememberedMode ?? preferred);
     });
-  }, [page]);
+  }, [page, integrations.isPending, integrations.data?.preferred, initialSession.workspace_id]);
   async function logOut() {
     setLogoutError("");
     try {
@@ -160,7 +162,15 @@ export function Terminal({ page, lesson, initialSession }: { page: string; lesso
     ?? "Workspace";
   const name = user.profile.name ?? user.email?.split("@")[0] ?? "Analyst";
   const activeMode = mode;
-  function chooseMode(next: string) { setMode(next); window.sessionStorage.setItem("qe_research_mode", next); }
+  function chooseMode(next: string) {
+    setMode(next);
+    window.sessionStorage.setItem("qe_research_mode", next);
+    window.sessionStorage.setItem(`qe_source:${initialSession.workspace_id}`, next);
+    if (next === "upstox" && !integrations.data?.upstox) return;
+    void api<{ preferred: string }>("/market-data/preference", "PUT", { source: next })
+      .then(() => client.invalidateQueries({ queryKey: ["market-integrations"] }))
+      .catch(() => { /* The current tab retains the selected source for retry. */ });
+  }
   function switchToDemo() {
     chooseMode("synthetic");
     if (mode !== "synthetic") chooseSymbol("RELIANCE");
@@ -207,7 +217,7 @@ export function Terminal({ page, lesson, initialSession }: { page: string; lesso
         {page === "prediction" && <Prediction {...research} setSymbol={chooseSymbol} beginner={beginner} />}
         {page === "academy" && <Academy key={lesson ?? "markets"} initialLesson={lesson} />}
         {page === "paper" && <Paper symbol={symbol} setSymbol={chooseSymbol} beginner={beginner} />}
-        {page === "replay" && <Replay symbol={symbol} setSymbol={chooseSymbol} />}
+        {page === "replay" && <Replay symbol={symbol} setSymbol={chooseSymbol} mode={activeMode} />}
         {page === "journal" && <Journal />}
         {page === "exchange" && <Exchange />}
         {page === "optimization" && <Optimizer {...research} setSymbol={chooseSymbol} />}

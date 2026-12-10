@@ -27,7 +27,12 @@ router = APIRouter(tags=["research"])
 
 @router.get("/market-integrations")
 def integrations(request: Request):
-    return {"upstox": authorized_upstox(account_for(request))}
+    account = account_for(request, required=True)
+    authorized = authorized_upstox(account)
+    chosen = account.profile.get("research_source")
+    if chosen not in ("synthetic", "historical", "upstox"):
+        chosen = "upstox" if authorized else "synthetic"
+    return {"upstox": authorized, "preferred": chosen}
 
 
 def snapshot(symbol, rows, source, feed):
@@ -157,6 +162,9 @@ def provider_quote(symbol: str, request: Request):
     stream, market, quote = worker_quote(feed, symbol)
     if quote:
         return live_state.quote_view(quote, market, stream, market_data.canonical(symbol), datetime.now(UTC))
+    snapshot = live_state.load(feed.db_engine, feed.account.id, "overview").get("overview", {}).get("quotes", {})
+    if item := snapshot.get(market_data.canonical(symbol)):
+        return live_state.quote_view(item, market, stream, market_data.canonical(symbol), datetime.now(UTC))
     try:
         return provider_call(quote_snapshot, symbol, feed)
     except KeyError as exc:

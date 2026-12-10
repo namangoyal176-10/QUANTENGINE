@@ -9,6 +9,11 @@ import httpx
 
 MASTER = "https://assets.upstox.com/market-quote/instruments/exchange/NSE.json.gz"
 INDEX_CODES = {
+    "SENSEX": "SENSEX",
+    "INDIAVIX": "INDIAVIX",
+    "NIFTYMIDCAP100": "NIFTYMIDCAP100",
+    "NIFTYSMLCAP100": "NIFTYSMALLCAP100",
+    "NIFTYCONSRDURBL": "NIFTYDURABLES",
     "NIFTY": "NIFTY50",
     "NIFTY50": "NIFTY50",
     "NIFTYNEXT50": "NIFTYNEXT50",
@@ -59,7 +64,7 @@ SECTOR_INDEX = {
 }
 
 
-def parse_master(raw):
+def parse_master(raw, exchange="NSE"):
     with gzip.GzipFile(fileobj=io.BytesIO(raw)) as stream:
         content = stream.read(48_000_001)
     if len(content) > 48_000_000:
@@ -76,12 +81,21 @@ def parse_master(raw):
         segment = row.get("segment")
         symbol = str(row.get("trading_symbol") or "").upper()
         name = str(row.get("name") or row.get("short_name") or symbol).strip()
-        if segment == "NSE_INDEX" and key.startswith("NSE_INDEX|"):
+        if segment == f"{exchange}_INDEX" and key.startswith(f"{exchange}_INDEX|"):
             index = key.split("|", 1)[1]
             symbol = INDEX_CODES.get(re.sub(r"[^A-Z0-9]", "", index.upper()), "")
             name = index
             kind = "index"
-        elif segment == "NSE_EQ" and row.get("instrument_type") == "EQ" and key.startswith("NSE_EQ|"):
+        elif segment == f"{exchange}_EQ" and key.startswith(f"{exchange}_EQ|"):
+            security_class = row.get("instrument_type")
+            if exchange == "NSE" and security_class != "EQ":
+                continue
+            if exchange == "BSE":
+                if security_class not in {"A", "B", "T", "X", "XT"} or not re.fullmatch(
+                    r"INE[A-Z0-9]{9}", key.split("|", 1)[1]
+                ):
+                    continue
+                symbol = f"BSE.{symbol}"
             kind = "equity"
         else:
             continue
@@ -92,27 +106,31 @@ def parse_master(raw):
             "symbol": symbol,
             "name": name[:220] or symbol,
             "instrument_key": key,
-            "sector": "Index" if kind == "index" else SECTOR_BY_SYMBOL.get(symbol, "Unclassified"),
-            "exchange": "NSE",
+            "sector": "Index"
+            if kind == "index"
+            else SECTOR_BY_SYMBOL.get(symbol.removeprefix("BSE."), "Unclassified"),
+            "exchange": exchange,
             "kind": kind,
         }
-    if "NIFTY50" not in result or not any(item["kind"] == "equity" for item in result.values()):
+    if ("NIFTY50" if exchange == "NSE" else "SENSEX") not in result or not any(
+        item["kind"] == "equity" for item in result.values()
+    ):
         raise ValueError("The master lacks required benchmark or equity metadata")
     return result
 
 
-def download_master():
+def download_master(exchange="NSE"):
     try:
-        with httpx.stream("GET", MASTER, timeout=12.0) as response:
+        with httpx.stream("GET", MASTER.replace("/NSE.", f"/{exchange}."), timeout=12.0) as response:
             response.raise_for_status()
             content = bytearray()
             for part in response.iter_bytes():
                 content.extend(part)
                 if len(content) > 12_000_000:
                     raise ValueError("Instrument master exceeds the download limit")
-        return parse_master(bytes(content))
+        return parse_master(bytes(content), exchange)
     except (httpx.HTTPError, OSError, TypeError, ValueError, EOFError) as exc:
-        raise LookupError("The public Upstox NSE instrument master could not be read") from exc
+        raise LookupError(f"The public Upstox {exchange} instrument master could not be read") from exc
 
 
 INDEX_LISTS = {f"NIFTY{size}": size for size in (50, 100, 500)}

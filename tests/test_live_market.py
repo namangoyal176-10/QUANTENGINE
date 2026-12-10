@@ -174,3 +174,50 @@ def test_upstox_appends_current_day_only_when_requested_as_completed(monkeypatch
     assert len(paths) == 1
     assert upstox.history("INFY", completed_through=today)[0][-1].date == str(today)
     assert "/intraday/" in paths[-1]
+
+
+def test_market_news_explains_mixed_cues_and_deduplicates_company_coverage():
+    from engines.news_intelligence import evidence, unique_articles
+
+    result = evidence(
+        "Quarterly results beat estimates", "Company cuts guidance despite reported record profit.", company=True
+    )
+    assert result["category"] == "Earnings" and result["sentiment"] == "Mixed"
+    assert evidence("General update", "", company=False)["sentiment"] == "Insufficient evidence"
+    article = {"title": "Quarterly results", "as_of": "2026-12-10T12:00:00+00:00", "sectors": ["Technology"]}
+    rows = unique_articles(
+        [
+            {**article, "url": "https://upstox.com/news/example/?utm_source=feed", "companies": ["INFY"]},
+            {**article, "url": "https://upstox.com/news/example/", "companies": ["TCS"]},
+        ]
+    )
+    assert len(rows) == 1 and rows[0]["companies"] == ["INFY", "TCS"]
+
+
+def test_index_quote_accepts_missing_volume_and_sparkline_uses_current_session(monkeypatch):
+    now = datetime.now(IST) - timedelta(seconds=2)
+    epoch = int(now.timestamp() * 1000)
+    key = "NSE_INDEX|Nifty 50"
+    calls = []
+
+    def request(path, token, params=None):
+        calls.append(path)
+        if path == "market-quote/quotes":
+            return {
+                "NSE_INDEX:Nifty 50": {
+                    "instrument_token": key,
+                    "last_trade_time": epoch,
+                    "last_price": 110,
+                    "net_change": 10,
+                    "volume": None,
+                    "ohlc": {"open": 102, "high": 111, "low": 101, "close": 110, "ts": epoch},
+                }
+            }
+        return {"candles": [[now.isoformat(), 102, 111, 101, 110, 0]]}
+
+    monkeypatch.setenv("QUANTENGINE_UPSTOX_ACCESS_TOKEN", "fixture-index")
+    monkeypatch.setattr(upstox, "_data", request)
+    quote = upstox.full_quotes([key])[key]
+    assert quote["previous_close"] == 100 and quote["volume"] == 0 and not quote["stream_update"]
+    assert upstox.sparkline(key, now.date().isoformat())[0]["value"] == 110
+    assert "/intraday/" in calls[-1]

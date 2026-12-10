@@ -160,8 +160,8 @@ export function Journal() {
 }
 
 type ReplayGame = { id: string; symbol: string; cash: string; equity: string; shares: number; pending: { side: string; shares: number } | null;
-  complete: boolean; remaining: number; candles: Candle[]; events: { side: string; shares: number; date: string; price: string; status: string }[] };
-export function Replay({ symbol, setSymbol }: { symbol: string; setSymbol: (value: string) => void }) {
+  price_source: string; complete: boolean; remaining: number; candles: Candle[]; events: { side: string; shares: number; date: string; price: string; status: string }[] };
+export function Replay({ symbol, setSymbol, mode }: { symbol: string; setSymbol: (value: string) => void; mode: string }) {
   const [game, setGame] = useState<ReplayGame>();
   const [length, setLength] = useState(30);
   const [speed, setSpeed] = useState(900);
@@ -186,7 +186,7 @@ export function Replay({ symbol, setSymbol }: { symbol: string; setSymbol: (valu
   }, [advance, busy, playing, speed]);
   async function start() {
     setBusy(true); setError(null); setPlaying(false);
-    try { setGame(await api<ReplayGame>("/replays", "POST", { symbol: instrument, length })); }
+    try { setGame(await api<ReplayGame>("/replays", "POST", { symbol: instrument, length, mode })); }
     catch (error) { setError(error as Error); } finally { setBusy(false); }
   }
   async function queue(event: FormEvent) {
@@ -196,10 +196,10 @@ export function Replay({ symbol, setSymbol }: { symbol: string; setSymbol: (valu
     try { setGame(await api<ReplayGame>(`/replays/${game.id}/order`, "PUT", { side, shares: Number(shares) })); }
     catch (error) { setError(error as Error); } finally { setBusy(false); }
   }
-  return <><PageHeading title="Market replay" subtitle="Reveal one private synthetic candle at a time and execute orders at the next open." />
-    <div className="panel controls"><SymbolSelect symbol={instrument} setSymbol={setSymbol} tradable /><label>Replay length<select value={length} onChange={event => setLength(Number(event.target.value))}>{[15, 30, 60].map(value => <option key={value}>{value}</option>)}</select></label>
+  return <><PageHeading title="Market replay" subtitle="Reveal one candle at a time and simulate orders at the next open. Replay uses a separate virtual wallet." />
+    <div className="panel controls"><SymbolSelect symbol={instrument} setSymbol={setSymbol} tradable mode={mode} /><label>Replay length<select value={length} onChange={event => setLength(Number(event.target.value))}>{[15, 30, 60].map(value => <option key={value}>{value}</option>)}</select></label>
       <button className="button primary" onClick={start} disabled={busy}>Start replay</button></div><Load error={error} />
-    {game && <><div className="dashboard-grid top-gap"><section className="panel"><div className="block-heading"><div><h2>{game.symbol} · Private synthetic path</h2><p>{game.complete ? "Replay completed" : `${game.remaining} candles remaining`}</p></div><div className="segments"><button disabled={busy || game.complete} aria-label="Reveal next candle" onClick={advance}><SkipForward size={15} /> Step</button>
+    {game && <><div className="dashboard-grid top-gap"><section className="panel"><div className="block-heading"><div><h2>{game.symbol} · {game.price_source}</h2><p>{game.complete ? "Replay completed" : `${game.remaining} candles remaining`}</p></div><div className="segments"><button disabled={busy || game.complete} aria-label="Reveal next candle" onClick={advance}><SkipForward size={15} /> Step</button>
       <button disabled={game.complete} onClick={() => setPlaying(old => !old)}>{playing ? <Pause size={15} /> : <Play size={15} />}{playing ? "Pause" : "Play"}</button></div></div>
       <MarketChart candles={game.candles} /><div className="chart-footer"><span>Visible through {game.candles.at(-1)?.date}</span><label>Speed <select value={speed} onChange={event => setSpeed(Number(event.target.value))}><option value={1600}>Slow</option><option value={900}>Normal</option><option value={350}>Fast</option></select></label></div></section>
       <form className="panel inset stack" onSubmit={queue}><h2>Replay order</h2><p className="muted small">Cash {inr(game.cash)} · {game.shares} shares · Equity {inr(game.equity)}</p>

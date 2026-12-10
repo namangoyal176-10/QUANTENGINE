@@ -37,28 +37,31 @@ def connected(stream, now):
 
 
 def quote_view(quote, market, stream, symbol, now):
-    exchange = "BSE" if symbol == "SENSEX" else "NSE"
+    exchange = live_market.exchange_for(symbol)
     session = live_market.phase(market, exchange, now)
     return {
         **{key: value for key, value in quote.items() if key not in ("bar", "stream_update")},
         "session": live_market.SESSION_LABELS[session],
+        "open": (quote.get("bar") or {}).get("open"),
+        "high": (quote.get("bar") or {}).get("high"),
+        "low": (quote.get("bar") or {}).get("low"),
         "classification": live_market.freshness(
             quote,
             now=now,
             session=session,
-            connected=connected(stream, now),
+            connected=connected(stream, now) or quote.get("rest_snapshot", False),
             entitlement=os.getenv("QUANTENGINE_UPSTOX_QUOTE_ENTITLEMENT", "snapshot"),
         ),
-        "source": f"Upstox {exchange} WebSocket",
+        "source": f"Upstox {exchange} " + ("REST snapshot" if quote.get("rest_snapshot") else "WebSocket"),
     }
 
 
-def completed_date(engine, owner, now=None):
+def completed_date(engine, owner, now=None, exchange="NSE"):
     now = now or datetime.now(UTC)
     calendar = load(engine, owner, "calendar").get("calendar", {})
     today = now.astimezone(market_data.EXCHANGE_TIMEZONE).date()
     if calendar.get("date") == str(today):
-        slots = calendar.get("exchanges", {}).get("NSE", {}).get("slots", [])
+        slots = calendar.get("exchanges", {}).get(exchange, {}).get("slots", [])
         if slots and now >= datetime.fromisoformat(slots[-1]["closes"]) + timedelta(minutes=15):
             return today
     return today - timedelta(days=1)

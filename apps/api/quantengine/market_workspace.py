@@ -133,7 +133,9 @@ class Feed:
                     symbol,
                     instrument_key=instrument["instrument_key"],
                     refresh=refresh,
-                    completed_through=completed_date(self.db_engine, self.account.id),
+                    completed_through=completed_date(
+                        self.db_engine, self.account.id, exchange=instrument["exchange"]
+                    ),
                 )
             else:
                 if symbol not in market_data.INSTRUMENTS:
@@ -187,7 +189,8 @@ def refresh_catalogue(engine, instruments, memberships=None):
             if sector == "Unclassified":
                 sector = industry or (old.sector if old else sector)
             updated.append({**row, "sector": sector, "index_memberships": indexes})
-        db.execute(delete(MarketInstrument))
+        exchanges = {row["exchange"] for row in instruments.values()}
+        db.execute(delete(MarketInstrument).where(MarketInstrument.exchange.in_(exchanges)))
         checked = timestamp()
         db.add_all(MarketInstrument(**row, synced_at=checked) for row in updated)
     return checked
@@ -294,6 +297,10 @@ def refresh(request: Request):
         items = catalogue.download_master()
     except LookupError as exc:
         raise HTTPException(503, str(exc)) from exc
+    try:
+        items.update(catalogue.download_master("BSE"))
+    except LookupError:
+        pass
     synced = refresh_catalogue(request.app.state.engine, items, catalogue.download_constituents())
     return {"instruments": len(items), "synced_at": synced}
 
@@ -330,6 +337,7 @@ def search(
     request: Request,
     q: str = Query(default="", max_length=60),
     sector: str = Query(default="", max_length=50),
+    exchange: Literal["", "NSE", "BSE"] = "",
     offset: int = Query(default=0, ge=0, le=10000),
     limit: int = Query(default=30, ge=1, le=80),
     demo_only: bool = False,
@@ -351,6 +359,8 @@ def search(
                 base = base.where(or_(*criteria))
             if sector:
                 base = base.where(MarketInstrument.sector == sector)
+            if exchange:
+                base = base.where(MarketInstrument.exchange == exchange)
             if index:
                 # The catalogue is bounded by the provider's equity master; keep SQLite and PostgreSQL parity.
                 matched = [
@@ -374,6 +384,7 @@ def search(
                 item
                 for item in items
                 if (not sector or item["sector"] == sector)
+                and exchange != "BSE"
                 and (
                     query_text in " ".join(item[key] for key in ("symbol", "name", "sector", "exchange")).lower()
                     or item["symbol"] == alias
@@ -418,3 +429,17 @@ def market_events(symbol: str, request: Request):
         except (LookupError, TypeError) as exc:
             result["errors"].append(str(exc))
     return result
+
+
+class SourcePreference(BaseModel):
+    source: Mode
+
+
+@router.put("/preference")
+def source_preference(data: SourcePreference, request: Request):
+    with transaction(request.app.state.engine, write=True) as db:
+        account = current(db, request, write=True)
+        if data.source == "upstox" and not authorized_upstox(account):
+            raise HTTPException(403, "Upstox is available only to the configured private owner")
+        account.profile = {**account.profile, "research_source": data.source}
+        return {"preferred": data.source}

@@ -45,6 +45,7 @@ export function SessionBoundary({ children }: { children: ReactNode }) {
 
 export function endBrowserSession() {
   for (const key of ["qe_research_mode", "qe_selected_symbol", "qe_strategy_plan"]) sessionStorage.removeItem(key);
+  for (const key of Object.keys(sessionStorage)) if (key.startsWith("qe_source:")) sessionStorage.removeItem(key);
   try { localStorage.setItem("qe_session_ended", String(Date.now())); } catch { /* Storage may be disabled. */ }
   document.documentElement.classList.add("session-checking");
   window.location.replace("/login");
