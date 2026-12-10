@@ -24,7 +24,7 @@ export default async function Page({ params, searchParams }: {
   searchParams: Promise<{ mode?: string | string[]; next?: string | string[]; oauth_error?: string | string[] }>;
 }) {
   const { publicPage } = await params;
-  if (publicPage === "forgot-password" || publicPage === "reset-password") return <Recovery reset={publicPage === "reset-password"} />;
+  if (publicPage === "forgot-password" || publicPage === "reset-password") return <Recovery key={publicPage} reset={publicPage === "reset-password"} />;
   if (publicPage === "login" || publicPage === "register") {
     const session = await readSession();
     const query = await searchParams;

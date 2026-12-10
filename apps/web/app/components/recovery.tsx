@@ -28,7 +28,7 @@ export function Recovery({ reset }: { reset: boolean }) {
     if (!reset) return;
     const code = new URLSearchParams(window.location.hash.slice(1)).get("token") ?? "";
     if (window.location.hash) window.history.replaceState(window.history.state, "", window.location.pathname);
-    queueMicrotask(() => setToken(/^[a-zA-Z0-9_-]{43}$/.test(code) ? code : ""));
+    queueMicrotask(() => setToken(previous => previous ?? (/^[a-zA-Z0-9_-]{43}$/.test(code) ? code : "")));
   }, [reset]);
 
   async function submit(event: FormEvent) {
