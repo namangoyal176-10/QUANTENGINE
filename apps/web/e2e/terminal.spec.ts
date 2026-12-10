@@ -376,7 +376,7 @@ test("shared Live Market workspace keeps demos separate from private provider da
   await createWorkspace(page);
   await page.getByRole("link", { name: "Live Market", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Live Market" })).toBeVisible();
-  await expect(page.getByText("Demo Data", { exact: true })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Market data status" }).getByText("Demo Data", { exact: true })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Top gainers" })).toBeVisible();
   await page.getByRole("button", { name: "Open Nifty 50 chart" }).click();
   await expect(page.getByRole("img", { name: "Daily candlestick and volume chart" })).toBeVisible();
@@ -386,11 +386,11 @@ test("shared Live Market workspace keeps demos separate from private provider da
   await expect(page.getByText("Disconnected", { exact: true })).toBeVisible();
   await expect(page.getByText("Configure the owner account and read-only Analytics Token in Market Data Settings.")).toBeVisible();
   await page.getByRole("button", { name: "Use demo data" }).click();
-  await expect(page.getByText("Demo Data", { exact: true })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Market data status" }).getByText("Demo Data", { exact: true })).toBeVisible();
   await page.getByRole("combobox", { name: "Workspace mode", exact: true }).selectOption("beginner");
   await page.getByRole("link", { name: "Live Market", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Daily market outlook" })).toBeVisible();
-  await expect(page.getByText("Demo Data", { exact: true })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Market data status" }).getByText("Demo Data", { exact: true })).toBeVisible();
 });
 
 

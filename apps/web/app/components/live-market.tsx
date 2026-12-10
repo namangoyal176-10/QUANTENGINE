@@ -19,7 +19,7 @@ type DailyItem = {
 };
 export type LiveMarket = {
   data_status: string; market_status: string; feed_connected: boolean; feed_as_of: string | null;
-  calendar_as_of: string | null; holiday: string | null;
+  latest_quote_at: string | null; calendar_as_of: string | null; holiday: string | null;
   authorized: boolean; observed_through: string | null; coverage: number; membership_lists: string[];
   benchmarks: { symbol: string; name: string; quote: MarketQuote | null }[];
   gainers: MarketQuote[]; losers: MarketQuote[]; sectors: { name: string; change: number; count: number }[];
@@ -118,17 +118,19 @@ export function LiveDashboard({ mode, beginner, openMarket, switchToDemo, select
       action={<Link className="button secondary" href="/terminal/market-data">Market Data Settings</Link>} />
     <Load pending={query.isPending} error={query.error} />
     {data && <>
-      <section className="panel inset stack"><div className="choice-row">
+      <section className="panel inset stack" aria-label="Market data status"><div className="choice-row">
         <span className="pill">{data.data_status}</span>
         <span className="pill">{data.market_status === "Unknown" ? "Market status unavailable" : data.market_status}</span>
         {mode === "upstox" && <span className="small muted">{data.feed_connected ? "Stream connected" : "Stream disconnected"}</span>}
       </div>
-        <p className="muted">Observation date {indiaDate(data.observed_through)} · Feed timestamp {indiaDate(data.feed_as_of)} · Calendar checked {indiaDate(data.calendar_as_of)}</p>
+        <p className="muted">Observation date {indiaDate(data.observed_through)} · Latest quote {indiaDate(data.latest_quote_at)} · Feed timestamp {indiaDate(data.feed_as_of)} · Calendar checked {indiaDate(data.calendar_as_of)}</p>
         {data.holiday && <p>{data.holiday}</p>}
         {mode === "synthetic" && <p>These prices come from a synthetic dataset for practice.</p>}
         {mode === "historical" && <p>These are completed historical observations from authorized files.</p>}
         {mode === "upstox" && !data.authorized && <p>Configure the owner account and read-only Analytics Token in Market Data Settings.</p>}
-        {mode === "upstox" && data.authorized && !data.feed_connected && <p>Check worker status, exchange hours, and token permissions. Any cached prices retain their original timestamps.</p>}
+        {mode === "upstox" && data.authorized && !data.feed_connected && <p>{data.market_status === "Market Closed"
+          ? "The exchange is closed. The dashboard shows the latest available observations."
+          : "The stream is disconnected. Check the worker status or token permissions."}</p>}
         <div className="choice-row">{mode !== "synthetic" && <button className="button secondary" onClick={switchToDemo}>Use demo data</button>}
           {mode !== "upstox" && data.authorized && <button className="button secondary" onClick={selectUpstox}>Use private Upstox</button>}</div>
       </section>

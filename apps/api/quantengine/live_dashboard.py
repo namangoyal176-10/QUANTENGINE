@@ -216,6 +216,14 @@ def dashboard(request: Request, mode: Mode = "synthetic"):
         "market_status": live_market.SESSION_LABELS[current_session],
         "data_status": data_status,
         "observed_through": observation,
+        "latest_quote_at": max(
+            (
+                row["as_of"]
+                for row in quotes.values()
+                if "T" in row["as_of"] and row["classification"] != "Disconnected"
+            ),
+            default=None,
+        ),
         "feed_connected": live_state.connected(stream, now),
         "feed_as_of": stream.get("frame_at"),
         "calendar_as_of": calendar.get("refreshed_at"),
@@ -235,7 +243,8 @@ def dashboard(request: Request, mode: Mode = "synthetic"):
         "events": events.get("items", []),
         "news": recent_news,
         "news_failed": bool(news.get("refresh_failed")),
-        "snapshot_failed": bool(overview) and not overview.get("successful"),
+        "snapshot_failed": bool(overview)
+        and (not overview.get("successful") or bool(overview.get("failed_batches"))),
         "news_refreshed": news.get("saved_at"),
         "daily": daily or None,
         "forecast_accuracy": accuracy,
