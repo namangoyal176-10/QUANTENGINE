@@ -114,7 +114,12 @@ test("strategy comparison, model validation, optimization and replay", async ({ 
   await expect(page.getByText("Log loss / baseline")).toBeVisible();
   await page.getByRole("combobox", { name: "Prediction model" }).selectOption("xgboost");
   await page.getByRole("button", { name: "Evaluate model" }).click();
-  await expect(page.getByRole("heading", { name: "xgboost-purged-v2" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "xgboost-purged-v3" })).toBeVisible();
+  await expect(page.getByText("Log loss / baseline")).toBeVisible();
+  await page.getByRole("combobox", { name: "Prediction model" }).selectOption("lightgbm");
+  await page.getByRole("button", { name: "Evaluate model" }).click();
+  await expect(page.getByRole("heading", { name: "lightgbm-purged-v3" })).toBeVisible();
+  await expect(page.getByText("Directional accuracy / prevalence baseline")).toBeVisible();
   await expect(page.getByText("Log loss / baseline")).toBeVisible();
   await page.getByRole("link", { name: "Strategy optimizer" }).click();
   await page.getByLabel("Search trials").fill("3");
@@ -200,4 +205,43 @@ test("all sidebar routes mount a workspace page", async ({ page }) => {
     await expect(page.getByRole("main").getByRole("heading", { level: 1 })).toBeVisible();
   }
   expect(errors).toEqual([]);
+});
+
+test("historical configuration, private CSV import and methodology calculation", async ({ page }) => {
+  const email = `csv-${Date.now()}@example.com`;
+  await page.goto("/register");
+  await page.getByLabel("Email", { exact: true }).fill(email);
+  await page.getByLabel("Password", { exact: true }).fill("local-e2e-safe-passphrase!");
+  await page.getByRole("button", { name: "Create account" }).click();
+  await expect(page).toHaveURL(/\/terminal$/);
+  await page.getByRole("link", { name: "Market Analysis" }).click();
+  await page.getByLabel("Research data").selectOption("historical");
+  await expect(page.getByRole("heading", { name: "Market data unavailable" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Switch to demo data" })).toBeVisible();
+  await page.getByRole("link", { name: "Open Market Data Settings" }).click();
+  await expect(page.getByRole("heading", { name: "Market Data Settings" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Download CSV template" })).toHaveAttribute("href", "/api/market-data/template");
+  await page.getByRole("button", { name: "Test connection" }).click();
+  await expect(page.getByText(/No CSV data is configured/).first()).toBeVisible();
+  await page.getByLabel("Historical data source").fill("Authorized browser test fixture");
+  await page.getByLabel("OHLCV CSV file").setInputFiles({ name: "RELIANCE.csv", mimeType: "text/csv", buffer: Buffer.from(
+    "date,open,high,low,close,volume\n2025-10-01,100,110,98,105,1000\n2025-10-03,105,120,104,115,2100\n2025-10-06,115,125,112,120,2200\n") });
+  await page.getByLabel("I am authorized to use this dataset here").check();
+  await page.getByRole("button", { name: "Validate and import CSV" }).click();
+  await expect(page.getByText("Imported 3 daily candles for RELIANCE through 2025-10-06.")).toBeVisible();
+  await page.getByRole("button", { name: "Test connection" }).click();
+  await expect(page.getByText("Connection verified for RELIANCE.")).toBeVisible();
+  await page.getByRole("button", { name: "Open historical chart" }).click();
+  await expect(page.getByRole("img", { name: "Daily candlestick and volume chart" })).toBeVisible();
+  await expect(page.getByText("Authorized browser test fixture")).toBeVisible();
+  await expect(page.getByText("₹120.00", { exact: true })).toBeVisible();
+  await page.reload();
+  await expect(page.getByLabel("Research data")).toHaveValue("historical");
+  await expect(page.getByText("Authorized browser test fixture")).toBeVisible();
+  await page.goto("/methodology");
+  await page.getByRole("button", { name: "Advanced" }).click();
+  await page.getByText("Targets and model training", { exact: true }).click();
+  await expect(page.getByText(/Logistic regression, XGBoost and LightGBM/)).toBeVisible();
+  await page.getByRole("button", { name: "Calculate example" }).click();
+  await expect(page.getByText("₹449.50")).toBeVisible();
 });

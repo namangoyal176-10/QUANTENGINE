@@ -43,7 +43,7 @@ type PlanResult = { quantity: number; affordable_quantity: number; gross_purchas
   audit: Record<string, Audit>; calculation_version: string; rounding: string; assumption: string; probability_source: string | null };
 type Rule = { id: string; name: string; entry: string; exit: string; stop_pct: number; target_pct: number; max_hold: number; regime: string; risk: string; limitations: string };
 type Candidate = Rule & { holdout: Pick<Runs, "net_return" | "win_rate" | "max_drawdown" | "trade_count">; evidence_issues: string[] };
-type Report = { candidate?: Candidate; holding_sessions?: number; practice_available?: boolean; outcome: string; market: Stock | null; plan: PlanResult; reasons: string[]; prediction: string };
+type Report = { invalidation?: string[]; candidate?: Candidate; holding_sessions?: number; practice_available?: boolean; outcome: string; market: Stock | null; plan: PlanResult; reasons: string[]; prediction: string };
 const initialFields = {
   entry: "500", target: "530", stop: "485", capital: "100000", risk_pct: "1", exposure_pct: "100",
   per_share_cost: "2", fixed_cost: "0", adverse_stop_cost: "0",
@@ -83,7 +83,7 @@ export function Planner({ symbol, setSymbol, mode, pretrade = false }: ResearchP
   async function useClose() {
     setBusy(true); setError(null);
     try {
-      const quote = await api<Stock>(`/stocks/${symbol}?mode=${mode}&limit=20`);
+      const quote = await api<Stock>(`/stocks/${encodeURIComponent(symbol)}?mode=${mode}&limit=20`);
       const entry = quote.close;
       setFields(old => ({ ...old, entry: entry.toFixed(2), target: (entry * 1.06).toFixed(2), stop: (entry * 0.97).toFixed(2),
         per_share_cost: (entry * 0.002).toFixed(2) }));
@@ -123,7 +123,7 @@ export function Planner({ symbol, setSymbol, mode, pretrade = false }: ResearchP
       : "Size a hypothetical long position and audit each calculation."} />
     <div className="dashboard-grid form-grid">
       <form className="panel inset stack" onSubmit={submit}><h2>Trade assumptions{draft ? ` · ${draft.symbol}` : ""}</h2>
-        {pretrade && <div className="form-fields"><SymbolSelect symbol={symbol} setSymbol={setSymbol} />
+        {pretrade && <div className="form-fields"><SymbolSelect symbol={symbol} setSymbol={setSymbol} mode={mode} />
           <label>Decision<select value={side} onChange={event => setSide(event.target.value)}><option value="buy">Hypothetical buy</option><option value="exit">Review an existing long</option></select></label></div>}
         {pretrade && <button type="button" className="button secondary" onClick={useClose} disabled={busy}>Use latest research close</button>}
         <div className="form-fields">{(Object.keys(fields) as (keyof typeof fields)[]).map(key =>
@@ -158,6 +158,7 @@ export function Planner({ symbol, setSymbol, mode, pretrade = false }: ResearchP
             <p>Holdout net return {pct(report.candidate.holdout.net_return)} · Drawdown {pct(report.candidate.holdout.max_drawdown)} · Win rate {pct(report.candidate.holdout.win_rate)} · {report.candidate.holdout.trade_count} trades</p>
             <ul className="reason-list">{report.candidate.evidence_issues.map(issue => <li key={issue}>{issue}</li>)}</ul>
           </div> : <p className="muted">No candidate rule matched the latest completed session.</p>}
+          {report.invalidation?.length ? <details><summary>Conditions that invalidate the hypothesis</summary><ul className="reason-list">{report.invalidation.map(reason => <li key={reason}>{reason}</li>)}</ul></details> : null}
           {report.practice_available && report.market && <Link className="button secondary top-gap" href="/terminal/planner"
             onClick={() => window.sessionStorage.setItem("qe_strategy_plan", JSON.stringify({ symbol: report.market?.symbol, fields: submitted, horizon: report.holding_sessions }))}>Practice this strategy</Link>}
           </section>}
@@ -209,7 +210,7 @@ export function StrategyLab({ symbol, setSymbol, mode }: ResearchProps) {
     catch (error) { setError(error as Error); } finally { setBusy(false); }
   }
   return <><PageHeading title="Strategy lab" subtitle="Compare strategy rules under identical costs and execution assumptions." />
-    <form className="panel inset stack" onSubmit={run}><div className="form-fields auto"><SymbolSelect symbol={symbol} setSymbol={setSymbol} />
+    <form className="panel inset stack" onSubmit={run}><div className="form-fields auto"><SymbolSelect symbol={symbol} setSymbol={setSymbol} mode={mode} />
       <label>Capital (₹)<input type="number" min="1" max="100000000" required value={capital} onChange={event => setCapital(event.target.value)} /></label>
       <label>Fee per fill (bps)<input type="number" min="0" max="1000" required value={fee} onChange={event => setFee(event.target.value)} /></label>
       <label>Impact per fill (bps)<input type="number" min="0" max="1000" required value={impact} onChange={event => setImpact(event.target.value)} /></label>
@@ -235,29 +236,74 @@ export function StrategyLab({ symbol, setSymbol, mode }: ResearchProps) {
 }
 
 type PredictionResult = { status: string; reason: string; version: string; data: DataSource; threshold_return: number; horizon: number;
-  validation: { samples: number; log_loss: number; baseline_log_loss: number; brier: number; baseline_brier: number;
+  validation: { direction?: { accuracy: number; balanced_accuracy: number; confusion_matrix: number[][];
+      per_class: Record<string, { precision: number | null; recall: number | null; f1: number | null; support: number }> };
+    baseline_accuracy?: number; holdout_end?: string; market_regimes?: Record<string, { samples: number; accuracy: number; log_loss: number }>;
+    drift?: { threshold: number; flagged: string[] };
+    permutation_importance?: Record<string, number>; holdout_policy?: { trades: number; net_return: number | null; cost_bps_per_side: number };
+    samples: number; log_loss: number; baseline_log_loss: number; brier: number; baseline_brier: number;
     holdout_start: string; passes_holdout_screen: boolean; walk_forward_log_loss: number[]; reliability: { class: string; count: number; confidence: number; frequency: number }[] } | null };
 export function Prediction({ symbol, setSymbol, mode }: ResearchProps) {
   const [horizon, setHorizon] = useState(5);
   const [algorithm, setAlgorithm] = useState("logistic");
   const history = useQuery({ queryKey: ["prediction-history", symbol, mode],
-    queryFn: () => api<PredictionResult[]>(`/prediction-history/${symbol}?mode=${mode}`) });
+    queryFn: () => api<PredictionResult[]>(`/prediction-history/${encodeURIComponent(symbol)}?mode=${mode}`) });
   const [result, setResult] = useState<PredictionResult>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<Error | null>(null);
+  const [forwardNote, setForwardNote] = useState("");
+  const forward = useQuery({ queryKey: ["forward-evaluation", symbol], enabled: mode !== "synthetic",
+    queryFn: () => api<{ id: string; source: string; as_of: string; horizon: number; algorithm: string;
+      outcome: { actual: string; brier: number; log_loss: number; correct: boolean } | null }[]>(`/forward-evaluation/${encodeURIComponent(symbol)}`) });
+  async function updateForward(action: "record" | "resolve") {
+    setError(null); setBusy(true); setForwardNote("");
+    try {
+      if (action === "record") {
+        await api("/forward-evaluation/record", "POST", { symbol, mode, horizon, algorithm });
+        setForwardNote("Private forward evaluation recorded.");
+      } else {
+        const result = await api<{ resolved: number }>(`/forward-evaluation/${encodeURIComponent(symbol)}/resolve?mode=${mode}`, "POST");
+        setForwardNote(`${result.resolved} forward evaluations resolved.`);
+      }
+      await forward.refetch();
+    } catch (failure) { setError(failure as Error); } finally { setBusy(false); }
+  }
   async function run(event: FormEvent) {
     event.preventDefault(); setError(null); setResult(undefined); setBusy(true);
-    try { setResult(await api<PredictionResult>(`/predictions/${symbol}?mode=${mode}&horizon=${horizon}&algorithm=${algorithm}`)); await history.refetch(); }
+    try { setResult(await api<PredictionResult>(`/predictions/${encodeURIComponent(symbol)}?mode=${mode}&horizon=${horizon}&algorithm=${algorithm}`)); await history.refetch(); }
     catch (error) { setError(error as Error); } finally { setBusy(false); }
   }
   return <><PageHeading title="Model evaluation" subtitle="Inspect how a calibrated baseline performed on later observations." />
-    <form className="panel controls" onSubmit={run}><SymbolSelect symbol={symbol} setSymbol={setSymbol} /><label>Horizon<select value={horizon} onChange={event => setHorizon(Number(event.target.value))}>{[1, 5, 20].map(value => <option key={value} value={value}>{value} sessions</option>)}</select></label>
-      <label>Model<select aria-label="Prediction model" value={algorithm} onChange={event => setAlgorithm(event.target.value)}><option value="logistic">Logistic regression</option><option value="xgboost">XGBoost</option></select></label>
+    <form className="panel controls" onSubmit={run}><SymbolSelect symbol={symbol} setSymbol={setSymbol} mode={mode} /><label>Horizon<select value={horizon} onChange={event => setHorizon(Number(event.target.value))}>{[1, 5, 20].map(value => <option key={value} value={value}>{value} sessions</option>)}</select></label>
+      <label>Model<select aria-label="Prediction model" value={algorithm} onChange={event => setAlgorithm(event.target.value)}><option value="logistic">Logistic regression</option><option value="xgboost">XGBoost</option><option value="lightgbm">LightGBM</option></select></label>
       <button className="button primary" disabled={busy}>{busy ? "Evaluating…" : "Evaluate model"}</button></form><Load pending={busy} error={error} />
     {result && <section className="panel inset top-gap"><span className="pill caution">{result.status}</span><h2 className="top-gap">{result.version}</h2><p>{result.reason}</p><p className="muted">{result.data.source} · {result.data.as_of} · {result.horizon} sessions · Sideways threshold ±{pct(result.threshold_return)}</p>
       {result.validation && <><dl className="stats-list"><div><dt>Historical holdout screen</dt><dd>{result.validation.passes_holdout_screen ? "Passed" : "Insufficient"}</dd></div><div><dt>Holdout start / observations</dt><dd>{result.validation.holdout_start} / {result.validation.samples}</dd></div><div><dt>Log loss / baseline</dt><dd>{number(result.validation.log_loss)} / {number(result.validation.baseline_log_loss)}</dd></div><div><dt>Multiclass Brier score / baseline</dt><dd>{number(result.validation.brier)} / {number(result.validation.baseline_brier)}</dd></div><div><dt>Walk-forward log loss</dt><dd>{result.validation.walk_forward_log_loss.map(number).join(" / ") || "—"}</dd></div></dl>
+        {result.validation.direction && <details open><summary>Directional accuracy and confusion matrix</summary>
+          <p className="muted small">Holdout {result.validation.holdout_start} to {result.validation.holdout_end}. Rows are observed classes and columns are predicted classes.</p>
+          <dl className="stats-list"><div><dt>Directional accuracy / prevalence baseline</dt><dd>{pct(result.validation.direction.accuracy)} / {pct(result.validation.baseline_accuracy)}</dd></div>
+          <div><dt>Balanced accuracy</dt><dd>{pct(result.validation.direction.balanced_accuracy)}</dd></div>
+          {result.validation.holdout_policy && <div><dt>Illustrative holdout policy after {result.validation.holdout_policy.cost_bps_per_side} bps per side</dt><dd>{pct(result.validation.holdout_policy.net_return)} · {result.validation.holdout_policy.trades} trades</dd></div>}</dl>
+          <div className="table-scroll"><table><thead><tr><th>Observed</th><th>Bearish</th><th>Sideways</th><th>Bullish</th><th>Precision</th><th>Recall</th><th>F1</th></tr></thead>
+          <tbody>{Object.entries(result.validation.direction.per_class).map(([label, metric]) => {
+            const matrixIndex = ["bearish", "sideways", "bullish"].indexOf(label);
+            return <tr key={label}><td>{label}</td>{result.validation!.direction!.confusion_matrix[matrixIndex].map((cell, column) => <td key={column}>{cell}</td>)}
+              <td>{pct(metric.precision)}</td><td>{pct(metric.recall)}</td><td>{pct(metric.f1)}</td></tr>; })}</tbody></table></div>
+        </details>}
+        {result.validation.market_regimes && <details><summary>Performance by market regime</summary><dl className="stats-list">
+          {Object.entries(result.validation.market_regimes).map(([regime, values]) => <div key={regime}><dt>{regime} · {values.samples} samples</dt><dd>{pct(values.accuracy)} accuracy · {number(values.log_loss)} log loss</dd></div>)}
+        </dl></details>}
+        {result.validation.drift && <details><summary>Feature drift and importance</summary><p className="muted small">{result.validation.drift.flagged.join(", ") || "No observed index exceeded the drift threshold."}</p>
+          <dl className="stats-list">{Object.entries(result.validation.permutation_importance ?? {}).sort((a,b) => b[1] - a[1]).map(([key, value]) => <div key={key}><dt>{key}</dt><dd>{number(value)} change in held-out log loss</dd></div>)}</dl></details>}
         <details><summary>Calibration bins</summary><div className="table-scroll"><table><thead><tr><th>Class</th><th>Count</th><th>Mean probability</th><th>Observed frequency</th></tr></thead><tbody>{result.validation.reliability.map((bin, index) => <tr key={index}><td>{bin.class}</td><td>{bin.count}</td><td>{pct(bin.confidence)}</td><td>{pct(bin.frequency)}</td></tr>)}</tbody></table></div></details></>}
     </section>}
+    {mode !== "synthetic" && <section className="panel inset top-gap"><h2>Private forward evaluation</h2>
+      <p className="muted">Recording requires fresh authorized data, a passing historical screen and no flagged feature drift. Outcomes are scored after the horizon closes.</p>
+      <div className="choice-row"><button className="button secondary" disabled={busy} onClick={() => void updateForward("record")}>Record forward evaluation</button>
+        <button className="button secondary" disabled={busy} onClick={() => void updateForward("resolve")}>Resolve matured outcomes</button></div>
+      {forwardNote && <p role="status">{forwardNote}</p>}
+      <dl className="stats-list">{forward.data?.filter(item => item.source === mode).map(item => <div key={item.id}><dt>{item.as_of} · {item.algorithm} · {item.horizon} sessions</dt>
+        <dd>{item.outcome ? `${item.outcome.actual} · Brier ${number(item.outcome.brier)}` : "Awaiting outcome"}</dd></div>)}</dl></section>}
     {history.data?.length ? <section className="panel inset top-gap"><h2>Saved evaluations</h2><dl className="stats-list">
       {history.data.map((item, index) => <div key={index}><dt>{item.version} · {item.horizon} sessions · {item.data.as_of}</dt>
         <dd>Log loss {number(item.validation?.log_loss)} · Brier {number(item.validation?.brier)}</dd></div>)}</dl></section> : null}

@@ -128,3 +128,55 @@ class ModelEvaluation(Base):
     source: Mapped[str] = mapped_column(String(20))
     result: Mapped[dict] = mapped_column(JSON)
     created: Mapped[int] = mapped_column(BigInteger)
+
+
+class MarketInstrument(Base):
+    __tablename__ = "market_instruments"
+    symbol: Mapped[str] = mapped_column(String(20), primary_key=True)
+    name: Mapped[str] = mapped_column(String(220))
+    sector: Mapped[str] = mapped_column(String(50), index=True)
+    instrument_key: Mapped[str] = mapped_column(String(120), unique=True)
+    exchange: Mapped[str] = mapped_column(String(10))
+    kind: Mapped[str] = mapped_column(String(12))
+    synced_at: Mapped[int] = mapped_column(BigInteger)
+
+
+class HistoricalImport(Base):
+    __tablename__ = "historical_imports"
+    account_id: Mapped[str] = mapped_column(ForeignKey("accounts.id", ondelete="CASCADE"), primary_key=True)
+    symbol: Mapped[str] = mapped_column(String(20), primary_key=True)
+    source: Mapped[str] = mapped_column(String(160))
+    version: Mapped[str] = mapped_column(String(64))
+    rows: Mapped[list] = mapped_column(JSON)
+    quality: Mapped[dict] = mapped_column(JSON)
+    synced_at: Mapped[int] = mapped_column(BigInteger)
+
+
+class ProviderCheck(Base):
+    __tablename__ = "provider_checks"
+    account_id: Mapped[str] = mapped_column(ForeignKey("accounts.id", ondelete="CASCADE"), primary_key=True)
+    provider: Mapped[str] = mapped_column(String(20), primary_key=True)
+    checked_at: Mapped[int] = mapped_column(BigInteger)
+    success_at: Mapped[int | None] = mapped_column(BigInteger)
+    detail: Mapped[str | None] = mapped_column(String(250))
+
+
+class WorkspaceEvaluation(Base):
+    __tablename__ = "workspace_evaluations"
+    account_id: Mapped[str] = mapped_column(ForeignKey("accounts.id", ondelete="CASCADE"), primary_key=True)
+    symbol: Mapped[str] = mapped_column(String(20), primary_key=True)
+    evaluation_id: Mapped[str] = mapped_column(String(16), primary_key=True)
+    source: Mapped[str] = mapped_column(String(20))
+    result: Mapped[dict] = mapped_column(JSON)
+    created: Mapped[int] = mapped_column(BigInteger)
+
+
+class ShadowForecast(Base):
+    __tablename__ = "shadow_forecasts"
+    account_id: Mapped[str] = mapped_column(ForeignKey("accounts.id", ondelete="CASCADE"), primary_key=True)
+    forecast_id: Mapped[str] = mapped_column(String(24), primary_key=True)
+    symbol: Mapped[str] = mapped_column(String(20), index=True)
+    source: Mapped[str] = mapped_column(String(20))
+    payload: Mapped[dict] = mapped_column(JSON)
+    outcome: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    created: Mapped[int] = mapped_column(BigInteger)

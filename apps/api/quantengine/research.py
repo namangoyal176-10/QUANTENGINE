@@ -1,7 +1,6 @@
 """Market data and research routes with explicit availability and provenance."""
 
 import math
-import os
 from concurrent.futures import ThreadPoolExecutor
 from typing import Literal
 
@@ -10,57 +9,32 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
-from engines import market_data
+from engines import catalogue, market_data
 from engines.backtesting import STRATEGIES, BacktestConfig, compare, relative_returns, signal, strategy_details
 from engines.execution import ExchangeCommand, match
 from engines.financial_math import TradePlan, calculate
 from engines.indicators import technical
 from engines.prediction import evaluate
-from quantengine.auth import current, rate_limit, timestamp
-from quantengine.db import ModelEvaluation, transaction
+from quantengine.auth import rate_limit, timestamp
+from quantengine.db import ModelEvaluation, WorkspaceEvaluation, transaction
+from quantengine.market_workspace import Feed, Mode, account_for, authorized_upstox
 
 router = APIRouter(tags=["research"])
-Mode = Literal["synthetic", "historical", "upstox"]
-
-
-def require_upstox(request, mode):
-    if mode != "upstox":
-        return
-    owner = os.getenv("QUANTENGINE_UPSTOX_OWNER_ID", "").strip()
-    if not os.getenv("QUANTENGINE_UPSTOX_ACCESS_TOKEN") or not owner:
-        raise HTTPException(503, "Configure an Upstox Analytics Token and its private workspace owner")
-    with transaction(request.app.state.engine) as db:
-        account = current(db, request)
-        if account.demo or account.id != owner:
-            raise HTTPException(403, "This workspace is not authorized to access the private Upstox market feed")
 
 
 @router.get("/market-integrations")
 def integrations(request: Request):
-    try:
-        require_upstox(request, "upstox")
-    except HTTPException:
-        return {"upstox": False}
-    return {"upstox": True}
+    return {"upstox": authorized_upstox(account_for(request))}
 
 
-def load(symbol, mode):
-    symbol = market_data.canonical(symbol)
-    try:
-        rows, source, version = market_data.series(symbol, mode)
-    except KeyError as exc:
-        raise HTTPException(404, "Unknown market symbol") from exc
-    except LookupError as exc:
-        raise HTTPException(503, str(exc)) from exc
-    return rows, market_data.provenance(rows, mode, source, version)
-
-
-def snapshot(symbol, rows, source):
-    name, sector, _ = market_data.INSTRUMENTS[symbol]
+def snapshot(symbol, rows, source, feed):
+    meta = feed.metadata(symbol)
     return {
         "symbol": symbol,
-        "name": name,
-        "sector": sector,
+        "name": meta["name"],
+        "sector": meta["sector"],
+        "exchange": meta["exchange"],
+        "instrument_kind": meta["kind"],
         "close": rows[-1].close,
         "change": rows[-1].close / rows[-2].close - 1,
         "data": source,
@@ -81,21 +55,24 @@ def instruments(q: str = Query(default="", max_length=60)):
 
 @router.get("/markets")
 def markets(request: Request, mode: Mode = "synthetic"):
-    require_upstox(request, mode)
+    feed = Feed(request, mode)
     if mode == "upstox":
         rate_limit(request, "provider-universe", 20, seconds=60)
-    return market_universe(mode)
+    return market_universe(feed)
 
 
-def market_universe(mode, *, extra=False):
+def market_universe(feed, *, extra=False, symbol_filter=""):
+    mode = feed.mode
+    symbols = [symbol for symbol in feed.symbols() if not symbol_filter or symbol_filter in symbol]
+
     def fetch(symbol):
         try:
-            rows, source = load(symbol, mode)
+            rows, source = feed.fetch(symbol)
         except HTTPException as exc:
             return False, {"symbol": symbol, "reason": exc.detail}
         stats = technical(rows)
         item = {
-            **snapshot(symbol, rows, source),
+            **snapshot(symbol, rows, source, feed),
             "regime": stats["regime"],
             "relative_volume": stats.get("relative_volume"),
             "volatility": stats.get("volatility"),
@@ -107,7 +84,7 @@ def market_universe(mode, *, extra=False):
             item.update(
                 {
                     "liquidity": stats.get("liquidity_proxy"),
-                    "relative": benchmark_returns(rows, mode).get(rows[-1].date),
+                    "relative": benchmark_returns(rows, feed).get(rows[-1].date),
                     "reversal": (prior, trend) if prior != trend else None,
                 }
             )
@@ -115,9 +92,9 @@ def market_universe(mode, *, extra=False):
 
     if mode == "upstox":
         with ThreadPoolExecutor(max_workers=6) as pool:
-            results = list(pool.map(fetch, market_data.INSTRUMENTS))
+            results = list(pool.map(fetch, symbols))
     else:
-        results = [fetch(symbol) for symbol in market_data.INSTRUMENTS]
+        results = [fetch(symbol) for symbol in symbols]
     return {
         "instruments": [item for ok, item in results if ok],
         "unavailable": [item for ok, item in results if not ok],
@@ -131,20 +108,20 @@ def stock(
     request: Request,
     mode: Mode = "synthetic",
     limit: int = Query(default=120, ge=20, le=760),
-    period: Literal["daily", "weekly", "monthly"] = "daily",
+    period: Literal["daily", "weekly", "monthly", "15m", "1h"] = "daily",
 ):
-    require_upstox(request, mode)
-    return market_stock(symbol, mode, limit, period)
+    feed = Feed(request, mode)
+    return market_stock(symbol, feed, limit, period)
 
 
 @router.get("/stocks/{symbol}/quote")
 def provider_quote(symbol: str, request: Request):
     from engines.upstox import snapshot as quote_snapshot
 
-    require_upstox(request, "upstox")
+    feed = Feed(request, "upstox")
     rate_limit(request, "provider-quote", 90, seconds=60)
     try:
-        return quote_snapshot(market_data.canonical(symbol))
+        return provider_call(quote_snapshot, symbol, feed)
     except KeyError as exc:
         raise HTTPException(404, "Unknown market symbol") from exc
     except LookupError as exc:
@@ -155,22 +132,30 @@ def provider_quote(symbol: str, request: Request):
 def market_news(symbol: str, request: Request):
     from engines.upstox import headlines
 
-    require_upstox(request, "upstox")
+    feed = Feed(request, "upstox")
     rate_limit(request, "provider-news", 40, seconds=60)
     try:
-        return headlines(market_data.canonical(symbol))
+        return provider_call(headlines, symbol, feed)
     except KeyError as exc:
         raise HTTPException(404, "Unknown news instrument") from exc
     except (LookupError, TypeError) as exc:
         raise HTTPException(503, str(exc)) from exc
 
 
-def market_stock(symbol, mode, limit, period="daily"):
+def provider_call(getter, symbol, feed):
     symbol = market_data.canonical(symbol)
-    rows, source = load(symbol, mode)
+    key = feed.metadata(symbol)["instrument_key"]
+    from engines.upstox import KEYS
+
+    return getter(symbol) if KEYS.get(symbol) == key else getter(symbol, key)
+
+
+def market_stock(symbol, feed, limit, period="daily"):
+    symbol = market_data.canonical(symbol)
+    rows, source = feed.fetch(symbol)
     stats = technical(rows, extended=True)
     try:
-        benchmark, _ = load("NIFTY50", mode)
+        benchmark, _ = feed.fetch("NIFTY50")
         benchmark_by_date = {row.date: row.close for row in benchmark}
         matched = [(row.close, benchmark_by_date[row.date]) for row in rows if row.date in benchmark_by_date]
         if len(matched) >= 21 and rows[-1].date in benchmark_by_date:
@@ -179,9 +164,31 @@ def market_stock(symbol, mode, limit, period="daily"):
             ) - 1
     except HTTPException:
         pass
+    sector_symbol = catalogue.SECTOR_INDEX.get(feed.metadata(symbol)["sector"])
+    if sector_symbol:
+        try:
+            sector_rows, _ = feed.fetch(sector_symbol)
+            stats["sector_relative_strength_20"] = relative_returns(rows, sector_rows).get(rows[-1].date)
+            stats["sector_benchmark"] = sector_symbol
+        except HTTPException:
+            pass
+    returns = {str(n): rows[-1].close / rows[-n - 1].close - 1 for n in (1, 5, 20, 60, 252) if len(rows) > n}
+    stats["momentum_20"] = returns.get("20")
+    if period in ("15m", "1h"):
+        if feed.mode != "upstox":
+            raise HTTPException(422, "Intraday candles require authorized Upstox data")
+        from engines.upstox import intraday
+
+        try:
+            candles = intraday(feed.metadata(symbol)["instrument_key"], period)[-limit:]
+        except LookupError as exc:
+            raise HTTPException(503, str(exc)) from exc
+    else:
+        candles = market_data.chart(market_data.aggregate(rows, period)[-limit:])
     return {
-        **snapshot(symbol, rows, source),
-        "candles": market_data.chart(market_data.aggregate(rows, period)[-limit:]),
+        **snapshot(symbol, rows, source, feed),
+        "candles": candles,
+        "returns": returns,
         "chart_period": period,
         "technical": stats,
         "fundamentals": None,
@@ -204,10 +211,10 @@ class PreTrade(BaseModel):
 
 @router.post("/pretrade")
 def pretrade(data: PreTrade, request: Request):
-    require_upstox(request, data.mode)
+    feed = Feed(request, data.mode)
     rate_limit(request, "pretrade", 20, seconds=60)
     try:
-        report = market_stock(data.symbol, data.mode, 20)
+        report = market_stock(data.symbol, feed, 20)
     except HTTPException as exc:
         if exc.status_code != 503:
             raise
@@ -218,14 +225,26 @@ def pretrade(data: PreTrade, request: Request):
             "reasons": [exc.detail],
             "prediction": "INSUFFICIENT PREDICTIVE EVIDENCE",
         }
-    rows, _ = load(data.symbol, data.mode)
+    rows, _ = feed.fetch(data.symbol)
     config = BacktestConfig(max_hold=data.plan.holding_sessions)
-    relative = benchmark_returns(rows, data.mode)
+    relative = benchmark_returns(rows, feed)
+    sectors = sector_context(data.symbol, rows, feed)
     candidate = None
     if len(rows) >= 100:
-        for name in ("volume_breakout", "breakout", "relative", "ema_cross", "macd", "rsi", "bollinger", "ema"):
-            if signal(name, rows[-250:], config.lookback, relative.get(rows[-1].date)):
-                item = compare(rows[-760:], [name], config, data.mode, relative)["reports"][0]
+        for name in (
+            "volume_breakout",
+            "breakout",
+            "sector_rotation",
+            "multi_factor",
+            "relative",
+            "ema_cross",
+            "macd",
+            "rsi",
+            "bollinger",
+            "ema",
+        ):
+            if signal(name, rows[-250:], config.lookback, relative.get(rows[-1].date), sectors.get(rows[-1].date)):
+                item = compare(rows[-760:], [name], config, data.mode, relative, sectors)["reports"][0]
                 evidence = item["holdout"]
                 candidate = {
                     **strategy_details(name, config),
@@ -248,7 +267,7 @@ def pretrade(data: PreTrade, request: Request):
 
         def optional(fetch):
             try:
-                return fetch(report["symbol"])
+                return provider_call(fetch, report["symbol"], feed)
             except (LookupError, TypeError):
                 return None
 
@@ -272,6 +291,12 @@ def pretrade(data: PreTrade, request: Request):
         "outcome": "NO TRADE",
         "market": report,
         "candidate": candidate,
+        "invalidation": [
+            "The completed close crosses the planned stop",
+            "Observed liquidity cannot support the proposed size",
+            "New data no longer supports the candidate rule",
+            "The planned horizon expires",
+        ],
         "holding_sessions": data.plan.holding_sessions,
         "hypothetical": {"entry": data.plan.entry, "stop": data.plan.stop, "target": data.plan.target},
         "practice_available": data.mode == "synthetic" and data.side == "buy" and result["quantity"] > 0,
@@ -284,16 +309,32 @@ def pretrade(data: PreTrade, request: Request):
 class BacktestRequest(BaseModel):
     symbol: str
     mode: Mode = "synthetic"
-    strategies: list[str] = Field(min_length=1, max_length=10)
+    strategies: list[str] = Field(min_length=1, max_length=12)
     config: BacktestConfig = Field(default_factory=BacktestConfig)
 
 
-def benchmark_returns(rows, mode):
+def benchmark_returns(rows, feed):
     try:
-        benchmark, _ = load("NIFTY50", mode)
+        benchmark, _ = feed.fetch("NIFTY50")
     except HTTPException:
         return {}
     return relative_returns(rows, benchmark)
+
+
+def sector_context(symbol, rows, feed):
+    sector_symbol = catalogue.SECTOR_INDEX.get(feed.metadata(symbol)["sector"])
+    if not sector_symbol:
+        return {}
+    try:
+        sector, _ = feed.fetch(sector_symbol)
+        benchmark, _ = feed.fetch("NIFTY50")
+    except HTTPException:
+        return {}
+    leadership = relative_returns(sector, benchmark)
+    stock_relative = relative_returns(rows, sector)
+    return {
+        day: (performance, stock_relative[day]) for day, performance in leadership.items() if day in stock_relative
+    }
 
 
 @router.get("/strategies")
@@ -303,18 +344,25 @@ def strategies():
 
 @router.post("/backtests")
 def backtest(data: BacktestRequest, request: Request):
-    require_upstox(request, data.mode)
+    feed = Feed(request, data.mode)
     rate_limit(request, "backtests", 20, seconds=60)
     unique = list(dict.fromkeys(data.strategies))
     if set(unique) - STRATEGIES.keys():
         raise HTTPException(422, "Choose supported strategies")
-    rows, provenance = load(data.symbol, data.mode)
+    rows, provenance = feed.fetch(data.symbol)
     if len(rows) < 100:
         raise HTTPException(422, "A backtest needs at least 100 candles")
     return {
         "data": provenance,
         "config": data.config,
-        **compare(rows[-1600:], unique, data.config, data.mode, benchmark_returns(rows, data.mode)),
+        **compare(
+            rows[-1600:],
+            unique,
+            data.config,
+            data.mode,
+            benchmark_returns(rows, feed),
+            sector_context(data.symbol, rows, feed) if "sector_rotation" in unique else None,
+        ),
     }
 
 
@@ -324,23 +372,47 @@ def predictions(
     request: Request,
     horizon: int = 5,
     mode: Mode = "synthetic",
-    algorithm: Literal["logistic", "xgboost"] = "logistic",
+    algorithm: Literal["logistic", "xgboost", "lightgbm"] = "logistic",
 ):
     if horizon not in (1, 5, 20):
         raise HTTPException(422, "Horizon must be 1, 5 or 20 sessions")
-    require_upstox(request, mode)
+    feed = Feed(request, mode)
     rate_limit(request, "prediction", 12, seconds=60)
-    rows, source = load(symbol, mode)
-    evaluation = evaluate(rows[-2000:], horizon, source["dataset_version"], mode, algorithm)
+    rows, source = feed.fetch(symbol)
+    try:
+        benchmark, benchmark_source = feed.fetch("NIFTY50")
+    except HTTPException:
+        benchmark, benchmark_source = (), {}
+    sector = ()
+    sector_source = {}
+    if sector_symbol := catalogue.SECTOR_INDEX.get(feed.metadata(symbol)["sector"]):
+        try:
+            sector, sector_source = feed.fetch(sector_symbol)
+        except HTTPException:
+            pass
+    evaluation = dict(
+        evaluate(rows[-2000:], horizon, source["dataset_version"], mode, algorithm, benchmark, sector)
+    )
+    evaluation.pop("_shadow_candidate", None)
+    evaluation["feature_sources"] = {
+        "instrument": source["dataset_version"],
+        "benchmark": benchmark_source.get("dataset_version"),
+        "sector": sector_source.get("dataset_version"),
+    }
+    if mode != "synthetic" and feed.account is None:
+        return {"data": source, **evaluation}
+    owner = feed.account.id if feed.account and mode != "synthetic" else None
+    record = WorkspaceEvaluation if owner else ModelEvaluation
     if validation := evaluation["validation"]:
-        key = (market_data.canonical(symbol), validation["evaluation_id"])
+        key = (*((owner,) if owner else ()), market_data.canonical(symbol), validation["evaluation_id"])
         try:
             with transaction(request.app.state.engine, write=True) as db:
-                if db.get(ModelEvaluation, key) is None:
+                if db.get(record, key) is None:
                     db.add(
-                        ModelEvaluation(
-                            symbol=key[0],
-                            evaluation_id=key[1],
+                        record(
+                            **({"account_id": owner} if owner else {}),
+                            symbol=market_data.canonical(symbol),
+                            evaluation_id=validation["evaluation_id"],
                             source=mode,
                             result={"data": source, **evaluation},
                             created=timestamp(),
@@ -349,21 +421,23 @@ def predictions(
         except IntegrityError:
             # Concurrent calculation can save the same immutable evaluation first.
             with transaction(request.app.state.engine) as db:
-                if db.get(ModelEvaluation, key) is None:
+                if db.get(record, key) is None:
                     raise
     return {"data": source, **evaluation}
 
 
 @router.get("/prediction-history/{symbol}")
 def prediction_history(symbol: str, request: Request, mode: Mode = "synthetic"):
-    require_upstox(request, mode)
+    feed = Feed(request, mode)
+    owner = feed.account.id if feed.account and mode != "synthetic" else None
+    if not owner and mode != "synthetic":
+        return []
+    record = WorkspaceEvaluation if owner else ModelEvaluation
     with transaction(request.app.state.engine) as db:
-        query = (
-            select(ModelEvaluation)
-            .where(ModelEvaluation.symbol == market_data.canonical(symbol), ModelEvaluation.source == mode)
-            .order_by(ModelEvaluation.created.desc(), ModelEvaluation.evaluation_id)
-            .limit(20)
-        )
+        query = select(record).where(record.symbol == market_data.canonical(symbol), record.source == mode)
+        if owner:
+            query = query.where(record.account_id == owner)
+        query = query.order_by(record.created.desc(), record.evaluation_id).limit(20)
         return [row.result for row in db.scalars(query)]
 
 
@@ -378,11 +452,11 @@ class OptimizationRequest(BaseModel):
 def optimization(data: OptimizationRequest, request: Request):
     from engines.optimization import optimize
 
-    require_upstox(request, data.mode)
+    feed = Feed(request, data.mode)
     rate_limit(request, "optimization", 4, seconds=120)
-    if data.strategy not in STRATEGIES or data.strategy == "relative":
+    if data.strategy not in STRATEGIES or data.strategy in {"relative", "sector_rotation"}:
         raise HTTPException(422, "Choose a supported strategy")
-    rows, provenance = load(data.symbol, data.mode)
+    rows, provenance = feed.fetch(data.symbol)
     if len(rows) < 250:
         raise HTTPException(422, "Optimization requires at least 250 candles")
     return {"data": provenance, **optimize(rows[-760:], data.strategy, BacktestConfig(), data.trials)}
@@ -417,13 +491,14 @@ def scanner(
     regime: Literal["all", "Bullish", "Bearish", "Sideways"] = "all",
     min_liquidity: int = Query(default=0, ge=0, le=1000000000),
     max_risk: float = Query(default=100, gt=0, le=100),
+    company: str = Query(default="", max_length=20),
 ):
     if horizon not in (1, 5, 20):
         raise HTTPException(422, "Horizon must be 1, 5 or 20 sessions")
-    require_upstox(request, mode)
+    feed = Feed(request, mode)
     if mode == "upstox":
         rate_limit(request, "provider-universe", 20, seconds=60)
-    universe = market_universe(mode, extra=True)
+    universe = market_universe(feed, extra=True, symbol_filter=company.upper().strip())
     candidates = []
     for item in universe["instruments"]:
         if item["symbol"] == "NIFTY50" or (sector and item["sector"] != sector):

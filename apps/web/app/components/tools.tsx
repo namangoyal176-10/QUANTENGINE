@@ -97,7 +97,7 @@ export function Optimizer({ symbol, setSymbol, mode }: { symbol: string; setSymb
     catch (error) { setError(error as Error); } finally { setBusy(false); }
   }
   return <><PageHeading title="Strategy optimizer" subtitle="Search parameters on chronological development windows and review the final holdout once." />
-    <form className="panel controls" onSubmit={submit}><SymbolSelect symbol={symbol} setSymbol={setSymbol} />
+    <form className="panel controls" onSubmit={submit}><SymbolSelect symbol={symbol} setSymbol={setSymbol} mode={mode} />
       <label>Strategy<select value={strategy} onChange={event => setStrategy(event.target.value)}><option value="breakout">Momentum breakout</option><option value="ema">EMA trend</option><option value="reversion">Mean reversion</option></select></label>
       <label>Search trials<input type="number" min="3" max="15" required value={trials} onChange={event => setTrials(event.target.value)} /></label><button className="button primary" disabled={busy}>{busy ? "Optimizing…" : "Run optimization"}</button>
     </form><Load pending={busy} error={error} />{result && <section className="panel inset"><span className="pill caution">{result.classification}</span><h2 className="top-gap">Chronological evaluation</h2><p className="muted">{result.data.source} · Holdout from {result.holdout_start} · Seed {result.seed}</p>

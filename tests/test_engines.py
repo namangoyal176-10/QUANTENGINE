@@ -136,3 +136,62 @@ def test_aggregate_derives_week_and_month_ohlcv_without_changing_daily():
     assert aggregate(rows, "daily") == rows
     assert aggregate(rows, "weekly")[0] == Candle("2024-12-30", 100, 109, 99, 108, 12)
     assert aggregate(rows, "monthly") == (Candle("2025-01-01", 100, 111, 99, 110, 22),)
+
+
+def test_feature_rows_are_unchanged_by_future_equity_or_benchmark_values():
+    import numpy as np
+
+    from engines.prediction import WARMUP, feature_matrix
+
+    equity = demo_candles("RELIANCE")[:110]
+    benchmark = demo_candles("NIFTY50")[:110]
+    full, _ = feature_matrix(equity, benchmark, benchmark)
+    changed = (*benchmark[:85], *(replace(row, close=row.close * 4) for row in benchmark[85:]))
+    altered, _ = feature_matrix(equity, changed, changed)
+    prefix, _ = feature_matrix(equity[:85], benchmark[:85], benchmark[:85])
+    np.testing.assert_allclose(full[: 85 - WARMUP], altered[: 85 - WARMUP], equal_nan=True)
+    np.testing.assert_allclose(prefix, full[: 85 - WARMUP], equal_nan=True)
+
+
+def test_upstox_v3_daily_validates_time_and_ohlcv(monkeypatch):
+    from engines import upstox
+
+    monkeypatch.setenv("QUANTENGINE_UPSTOX_ACCESS_TOKEN", "unit-placeholder")
+    day = date.today()
+    end = day - timedelta(days=1)
+    past = end - timedelta(days=1)
+    calls = []
+
+    def candles(path, _token):
+        calls.append(path)
+        return {
+            "candles": [
+                [f"{end}T00:00:00+05:30", 102, 106, 101, 104, 10, 0],
+                [f"{past}T00:00:00+05:30", 100, 103, 99, 102, 9, 0],
+            ]
+        }
+
+    monkeypatch.setattr(upstox, "_data", candles)
+    rows, source, _ = upstox.history("AXISBANK", instrument_key="NSE_EQ|fixture", refresh=True)
+    assert "/NSE_EQ%7Cfixture/days/1/" in calls[0]
+    assert rows[0].date < rows[-1].date and rows[-1].close == 104
+    assert source == "Upstox NSE daily candles"
+    upstox._daily.cache_clear()
+
+
+def test_forward_outcome_waits_for_maturity_and_detects_revised_anchor():
+    from quantengine.forecasts import outcome
+
+    rows = demo_candles("RELIANCE")[:7]
+    payload = {
+        "as_of": rows[2].date,
+        "base_close": rows[2].close,
+        "horizon": 3,
+        "threshold": 0.01,
+        "distribution": {"bearish": 0.2, "sideways": 0.3, "bullish": 0.5},
+    }
+    assert outcome(rows[:5], payload) is None
+    assert outcome(rows, {**payload, "base_close": 1}) is None
+    result = outcome(rows, payload)
+    assert result["date"] == rows[5].date
+    assert 0 <= result["brier"] <= 2 and result["log_loss"] > 0

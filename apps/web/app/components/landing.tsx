@@ -18,6 +18,8 @@ export function DemoButton({ label = "Explore demo", destination = "/terminal" }
     setStatus(""); setBusy(true);
     try {
       const session = await api<Session>("/auth/demo", "POST");
+      window.sessionStorage.setItem("qe_research_mode", "synthetic");
+      window.sessionStorage.setItem("qe_selected_symbol", "RELIANCE");
       client.clear();
       client.setQueryData(["session"], session);
       router.push(destination);

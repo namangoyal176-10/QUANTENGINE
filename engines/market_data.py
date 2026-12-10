@@ -2,13 +2,16 @@
 
 import csv
 import hashlib
+import itertools
 import math
 import os
 import random
 from dataclasses import asdict, dataclass
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from functools import lru_cache
+from io import StringIO
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 INSTRUMENTS = {
     "NIFTY50": ("Nifty 50", "Benchmark", 22000),
@@ -25,7 +28,7 @@ INSTRUMENTS = {
 }
 
 
-ALIASES = {"TATAMOTORS": "TMPV"}
+ALIASES = {"TATAMOTORS": "TMPV", "PBFINTECH": "POLICYBZR"}
 
 
 def canonical(symbol: str) -> str:
@@ -71,34 +74,88 @@ def demo_candles(symbol: str, replay_seed: str = "", count: int = 760) -> tuple[
     return tuple(candles)
 
 
+EXCHANGE_TIMEZONE = ZoneInfo("Asia/Kolkata")
+CSV_COLUMNS = ("date", "open", "high", "low", "close", "volume")
+CSV_LIMIT = 2_000_000
+
+
+def csv_rows(content):
+    if len(content.encode("utf-8")) > CSV_LIMIT:
+        raise ValueError("CSV exceeds 2 MB")
+    reader = csv.DictReader(StringIO(content.removeprefix("\ufeff"), newline=""), strict=True)
+    if (
+        reader.fieldnames is None
+        or len(reader.fieldnames) != len(CSV_COLUMNS)
+        or set(reader.fieldnames) != set(CSV_COLUMNS)
+    ):
+        raise ValueError("CSV requires date,open,high,low,close,volume columns")
+    candles = []
+    today = datetime.now(EXCHANGE_TIMEZONE).date()
+    for line, row in enumerate(reader, start=2):
+        if line > 10001:
+            raise ValueError("CSV exceeds 10,000 daily candles")
+        try:
+            if None in row or any(value is None for value in row.values()):
+                raise ValueError("wrong number of fields")
+            day = date.fromisoformat(row["date"])
+            if day.isoformat() != row["date"] or day >= today or day.weekday() > 4:
+                raise ValueError("use completed weekday sessions in YYYY-MM-DD format")
+            item = Candle(
+                row["date"], *[float(row[key]) for key in ("open", "high", "low", "close")], int(row["volume"])
+            )
+            item.validate()
+            if max(item.open, item.high, item.low, item.close) > 100_000_000 or item.volume > 10**14:
+                raise ValueError("price or volume exceeds supported precision bounds")
+            if candles and item.date <= candles[-1].date:
+                raise ValueError("dates must be ordered and unique")
+        except (ValueError, TypeError, OverflowError) as exc:
+            raise ValueError(f"CSV row {line}: {exc}") from None
+        candles.append(item)
+    if len(candles) < 2:
+        raise ValueError("At least two completed daily observations are required")
+    return tuple(candles)
+
+
+def content_version(rows):
+    return hashlib.sha256(repr(rows).encode()).hexdigest()
+
+
+def quality(rows, *, today=None):
+    today = today or datetime.now(EXCHANGE_TIMEZONE).date()
+    first, last = (date.fromisoformat(item.date) for item in (rows[0], rows[-1]))
+    days = (last - first).days + 1
+    weeks, remainder = divmod(days, 7)
+    weekdays = weeks * 5 + sum((first.weekday() + count) % 7 < 5 for count in range(remainder))
+    age = (today - last).days
+    return {
+        "observations": len(rows),
+        "first_session": first.isoformat(),
+        "last_session": last.isoformat(),
+        "age_days": age,
+        "stale": age > 7,
+        "weekday_gaps_including_holidays": max(0, weekdays - len(rows)),
+        "zero_volume_sessions": sum(row.volume == 0 for row in rows),
+        "large_close_moves": sum(
+            abs(current.close / previous.close - 1) > 0.18 for previous, current in itertools.pairwise(rows)
+        ),
+    }
+
+
 def historical(symbol: str) -> tuple[tuple[Candle, ...], str, str]:
     directory = os.environ.get("QUANTENGINE_HISTORICAL_DIR")
     source = os.environ.get("QUANTENGINE_HISTORICAL_SOURCE")
     if not directory or not source:
-        raise LookupError("Authorized historical data has not been configured")
+        raise LookupError(
+            "No CSV data is configured. Import an authorized CSV in Market Data Settings or switch to demo data."
+        )
     file = Path(directory) / f"{symbol}.csv"
     try:
-        with file.open(newline="", encoding="utf-8") as stream:
-            reader = csv.DictReader(stream)
-            candles = []
-            for index, row in enumerate(reader):
-                if index >= 10000:
-                    raise ValueError("Historical data exceeds the daily series limit")
-                item = Candle(
-                    row["date"], *[float(row[key]) for key in ("open", "high", "low", "close")], int(row["volume"])
-                )
-                item.validate()
-                if candles and item.date <= candles[-1].date:
-                    raise ValueError("Historical dates must be ordered and unique")
-                if date.fromisoformat(item.date) > date.today():
-                    raise ValueError("Historical data contains a future date")
-                candles.append(item)
-    except (OSError, KeyError, ValueError) as exc:
+        with file.open("rb") as stream:
+            raw = stream.read(CSV_LIMIT + 1)
+        rows = csv_rows(raw.decode("utf-8-sig"))
+    except (OSError, ValueError, csv.Error) as exc:
         raise LookupError("The historical series is missing or failed validation") from exc
-    if len(candles) < 2:
-        raise LookupError("The historical series has insufficient observations")
-    digest = hashlib.sha256(repr(candles).encode()).hexdigest()[:16]
-    return tuple(candles), source, digest
+    return rows, source, content_version(rows)
 
 
 def series(symbol: str, mode: str):
@@ -121,6 +178,11 @@ def provenance(rows: tuple[Candle, ...], mode: str, source: str, version: str) -
         "as_of": rows[-1].date,
         "granularity": "daily",
         "currency": "INR",
+        "freshness": "synthetic"
+        if mode == "synthetic"
+        else "stale"
+        if quality(rows)["stale"]
+        else "recent historical",
     }
 
 

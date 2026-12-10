@@ -10,3 +10,5 @@ optuna==4.9.0
 httpx==0.29.0
 xgboost-cpu==3.4.1; sys_platform == "linux"
 xgboost==3.4.1; sys_platform != "linux"
+
+lightgbm==4.6.0

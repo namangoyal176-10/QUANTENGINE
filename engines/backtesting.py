@@ -15,6 +15,8 @@ STRATEGIES = {
     "ema": "EMA trend following",
     "ema_cross": "EMA crossover",
     "relative": "Relative strength",
+    "sector_rotation": "Sector rotation",
+    "multi_factor": "Multi-factor trend",
     "volume_breakout": "Volume-confirmed breakout",
     "reversion": "Mean reversion",
     "rsi": "RSI reversal",
@@ -35,6 +37,16 @@ RULES = {
     "relative": (
         "20 common-session return beats Nifty 50 by 2% on a gross-relative basis and price exceeds SMA(20)",
         "Broad benchmark coverage",
+        "Elevated",
+    ),
+    "sector_rotation": (
+        "Sector beats Nifty 50 over 20 common sessions; equity beats its sector and closes above SMA(20)",
+        "Sector leadership with matched benchmark history",
+        "Elevated",
+    ),
+    "multi_factor": (
+        "Close above SMA(20), positive MACD histogram, RSI 50–70 and relative volume at least 1.2",
+        "Trend and volume confirmation",
         "Elevated",
     ),
     "volume_breakout": (
@@ -94,11 +106,29 @@ class BacktestConfig(BaseModel):
     lookback: int = Field(default=20, ge=10, le=60)
 
 
-def signal(strategy, rows, lookback, relative=None):
+def signal(strategy, rows, lookback, relative=None, sector=None):
     current, previous = rows[-1], rows[-2]
     data = technical(rows)
     average = sma([row.close for row in rows], lookback)
     match strategy:
+        case "sector_rotation":
+            return bool(
+                sector
+                and sector[0] is not None
+                and sector[1] is not None
+                and sector[0] > 0
+                and sector[1] > 0
+                and current.close > data["sma20"]
+            )
+        case "multi_factor":
+            histogram = technical(rows, extended=True)["macd_histogram"]
+            return (
+                histogram is not None
+                and histogram > 0
+                and 50 <= data["rsi14"] <= 70
+                and current.close > data["sma20"]
+                and (data["relative_volume"] or 0) >= 1.2
+            )
         case "breakout" | "volume_breakout":
             breakout = current.close > max(row.high for row in rows[-lookback - 1 : -1])
             return breakout and (strategy == "breakout" or (data["relative_volume"] or 0) >= 1.5)
@@ -141,7 +171,7 @@ def exit_price(candle, stop, target, expired):
     return None
 
 
-def run(rows, strategy, config, start=0, end=None, relative=None):
+def run(rows, strategy, config, start=0, end=None, relative=None, sectors=None):
     if strategy not in STRATEGIES:
         raise KeyError(strategy)
     fee = Decimal(config.fee_bps) / 10000
@@ -194,6 +224,7 @@ def run(rows, strategy, config, start=0, end=None, relative=None):
                 rows[max(0, index - 249) : index + 1],
                 config.lookback,
                 relative.get(candle.date) if relative else None,
+                sectors.get(candle.date) if sectors else None,
             )
         value = float(cash) + (position[2] * candle.close if position else 0)
         peak = max(peak, value)
@@ -233,20 +264,23 @@ def run(rows, strategy, config, start=0, end=None, relative=None):
     }
 
 
-def compare(rows, strategies, config, data_kind, relative=None):
+def compare(rows, strategies, config, data_kind, relative=None, sectors=None):
     split = int(len(rows) * 0.7)
     reports = []
     for strategy in strategies:
-        development = run(rows, strategy, config, end=split, relative=relative)
-        holdout = run(rows, strategy, config, start=split, relative=relative)
+        development = run(rows, strategy, config, end=split, relative=relative, sectors=sectors)
+        holdout = run(rows, strategy, config, start=split, relative=relative, sectors=sectors)
         sensitivity = run(
             rows,
             strategy,
             config.model_copy(update={"fee_bps": config.fee_bps * 2}),
             start=split,
             relative=relative,
+            sectors=sectors,
         )
         issues = []
+        if strategy == "sector_rotation" and not sectors:
+            issues.append("Matched equity, sector index and Nifty 50 history is required")
         if strategy == "relative" and not relative:
             issues.append("Matching Nifty 50 history is required for relative strength")
         if data_kind == "synthetic":

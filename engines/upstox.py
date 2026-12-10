@@ -4,8 +4,10 @@ import hashlib
 import math
 import os
 import time
+from collections import deque
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache
+from threading import Lock
 from urllib.parse import quote, urlsplit
 from zoneinfo import ZoneInfo
 
@@ -29,30 +31,57 @@ KEYS = {
 EXCHANGE_TZ = ZoneInfo("Asia/Kolkata")
 
 
+_request_times = deque()
+_request_lock = Lock()
+
+
+def _book_request():
+    moment = time.monotonic()
+    with _request_lock:
+        while _request_times and moment - _request_times[0] >= 60:
+            _request_times.popleft()
+        if len(_request_times) >= 180 or sum(moment - time_sent < 1 for time_sent in _request_times) >= 20:
+            raise LookupError("Upstox request capacity reached. Try again shortly.")
+        _request_times.append(moment)
+
+
 def _data(path, token, params=None, *, version=3):
-    try:
-        reply = httpx.get(
-            f"https://api.upstox.com/v{version}/{path}",
-            params=params,
-            timeout=7.0,
-            headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
-        )
-        reply.raise_for_status()
-        payload = reply.json()
-        if payload["status"] != "success":
-            raise ValueError("upstream status")
-        return payload["data"]
-    except (httpx.HTTPError, KeyError, TypeError, ValueError) as exc:
-        raise LookupError(
-            "Upstox market data is unavailable. Check token expiry and market data permissions."
-        ) from exc
+    for attempt in range(2):
+        _book_request()
+        try:
+            reply = httpx.get(
+                f"https://api.upstox.com/v{version}/{path}",
+                params=params,
+                timeout=5.0,
+                headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
+            )
+            reply.raise_for_status()
+            payload = reply.json()
+            if payload["status"] != "success":
+                raise ValueError("upstream status")
+            return payload["data"]
+        except httpx.HTTPStatusError as exc:
+            code = exc.response.status_code
+            if code in (401, 403):
+                raise LookupError("Upstox denied this request. Check token expiry and data permissions.") from exc
+            if code == 429:
+                raise LookupError("Upstox rate limit reached. Try again later.") from exc
+            if code not in (502, 503, 504) or attempt:
+                break
+        except httpx.TransportError:
+            if attempt:
+                break
+        except (KeyError, TypeError, ValueError):
+            break
+        time.sleep(0.15)
+    raise LookupError("Upstox market data is unavailable after checking the provider response.")
 
 
 @lru_cache(maxsize=72)
-def _daily(symbol, token, day, _cache_window):
+def _daily(instrument_key, token, day, _cache_window):
     end = day - timedelta(days=1)
     start = end - timedelta(days=1100)
-    key = quote(KEYS[symbol], safe="")
+    key = quote(instrument_key, safe="")
     try:
         payload = _data(f"historical-candle/{key}/days/1/{end}/{start}", token)
         rows = []
@@ -74,9 +103,11 @@ def _daily(symbol, token, day, _cache_window):
     return tuple(rows), "Upstox NSE daily candles", hashlib.sha256(repr(rows).encode()).hexdigest()[:16]
 
 
-def history(symbol):
+def history(symbol, *, instrument_key=None, refresh=False):
+    if refresh:
+        _daily.cache_clear()
     return _daily(
-        symbol,
+        instrument_key or KEYS[symbol],
         os.environ["QUANTENGINE_UPSTOX_ACCESS_TOKEN"],
         datetime.now(EXCHANGE_TZ).date(),
         int(time.time()) // 900,
@@ -84,27 +115,45 @@ def history(symbol):
 
 
 @lru_cache(maxsize=72)
-def _quote(symbol, token, _cache_window):
-    key = KEYS[symbol]
+def _quote(symbol, key, token, _cache_window):
     try:
         payload = _data("market-quote/quotes", token, {"instrument_key": key})
-        row = payload[key.replace("|", ":", 1)] if symbol == "NIFTY50" else payload[f"NSE_EQ:{symbol}"]
+        row = payload[key.replace("|", ":", 1)] if key.startswith("NSE_INDEX|") else payload[f"NSE_EQ:{symbol}"]
         price = float(row["last_price"])
         stamp = datetime.fromtimestamp(int(row["last_trade_time"]) / 1000, UTC)
         if not math.isfinite(price) or price <= 0 or not 0 <= (datetime.now(UTC) - stamp).total_seconds():
             raise ValueError("invalid price or timestamp")
     except (KeyError, ValueError, TypeError, OverflowError, OSError) as exc:
         raise LookupError("Upstox quote or last-trade timestamp is unavailable") from exc
-    return {"price": price, "as_of": stamp.isoformat(), "source": "Upstox NSE quote snapshot"}
+    age = (datetime.now(UTC) - stamp).total_seconds()
+    entitlement = os.getenv("QUANTENGINE_UPSTOX_QUOTE_ENTITLEMENT", "snapshot")
+    label = (
+        "stale snapshot"
+        if age > 900
+        else "live snapshot"
+        if entitlement == "live" and age <= 60
+        else ("delayed snapshot" if entitlement == "delayed" or age > 60 else "provider snapshot")
+    )
+    return {
+        "price": price,
+        "as_of": stamp.isoformat(),
+        "source": "Upstox NSE quote snapshot",
+        "classification": label,
+        "age_seconds": int(age),
+    }
 
 
-def snapshot(symbol):
-    return _quote(symbol, os.environ["QUANTENGINE_UPSTOX_ACCESS_TOKEN"], int(time.time()) // 15)
+def snapshot(symbol, instrument_key=None):
+    return _quote(
+        symbol,
+        instrument_key or KEYS[symbol],
+        os.environ["QUANTENGINE_UPSTOX_ACCESS_TOKEN"],
+        int(time.time()) // 15,
+    )
 
 
 @lru_cache(maxsize=72)
-def _headlines(symbol, token, _cache_window):
-    key = KEYS[symbol]
+def _headlines(key, token, _cache_window):
     payload = _data(
         "news", token, {"category": "instrument_keys", "instrument_keys": key, "page_size": 8}, version=2
     )
@@ -134,13 +183,15 @@ def _headlines(symbol, token, _cache_window):
     return articles
 
 
-def headlines(symbol):
-    return _headlines(symbol, os.environ["QUANTENGINE_UPSTOX_ACCESS_TOKEN"], int(time.time()) // 900)
+def headlines(symbol, instrument_key=None):
+    return _headlines(
+        instrument_key or KEYS[symbol], os.environ["QUANTENGINE_UPSTOX_ACCESS_TOKEN"], int(time.time()) // 900
+    )
 
 
 @lru_cache(maxsize=72)
-def _ratios(symbol, token, _cache_window):
-    isin = KEYS[symbol].split("|", 1)[1]
+def _ratios(key, token, _cache_window):
+    isin = key.split("|", 1)[1]
     payload = _data(f"fundamentals/{isin}/key-ratios", token, version=2)
     if not isinstance(payload, list):
         raise TypeError("Upstox fundamentals did not match the expected format")
@@ -156,5 +207,92 @@ def _ratios(symbol, token, _cache_window):
     return {"source": "Upstox Key Ratios", "ratios": ratios}
 
 
-def key_ratios(symbol):
-    return _ratios(symbol, os.environ["QUANTENGINE_UPSTOX_ACCESS_TOKEN"], int(time.time()) // 3600)
+def key_ratios(symbol, instrument_key=None):
+    return _ratios(
+        instrument_key or KEYS[symbol], os.environ["QUANTENGINE_UPSTOX_ACCESS_TOKEN"], int(time.time()) // 3600
+    )
+
+
+@lru_cache(maxsize=72)
+def _intraday(instrument_key, period, token, day, _cache_window):
+    unit, interval = ("minutes", 15) if period == "15m" else ("hours", 1)
+    end = day - timedelta(days=1)
+    start = end - timedelta(days=20)
+    key = quote(instrument_key, safe="")
+    payload = _data(f"historical-candle/{key}/{unit}/{interval}/{end}/{start}", token)
+    try:
+        rows = {}
+        for stamp, opened, high, low, closed, volume, *_ in payload["candles"]:
+            dt = datetime.fromisoformat(stamp)
+            if dt.tzinfo is None:
+                raise ValueError("provider returned a timestamp without a timezone")
+            if not start <= dt.astimezone(EXCHANGE_TZ).date() <= end:
+                raise ValueError("provider returned a candle outside the completed-session window")
+            key = dt.astimezone(UTC)
+            if key in rows:
+                raise ValueError("provider returned duplicate intraday timestamps")
+            candle = Candle(
+                str(dt.date()), float(opened), float(high), float(low), float(closed), int(volume or 0)
+            )
+            candle.validate()
+            rows[key] = {
+                "date": key.isoformat(),
+                "open": candle.open,
+                "high": candle.high,
+                "low": candle.low,
+                "close": candle.close,
+                "volume": candle.volume,
+            }
+        return [row for _, row in sorted(rows.items())]
+    except (TypeError, ValueError, KeyError, OverflowError) as exc:
+        raise LookupError("Upstox intraday candles are missing or invalid") from exc
+
+
+def intraday(instrument_key, period):
+    rows = _intraday(
+        instrument_key,
+        period,
+        os.environ["QUANTENGINE_UPSTOX_ACCESS_TOKEN"],
+        datetime.now(EXCHANGE_TZ).date(),
+        int(time.time()) // 900,
+    )
+    if not rows:
+        raise LookupError("No completed intraday sessions were returned for this instrument")
+    return rows
+
+
+@lru_cache(maxsize=72)
+def _events(instrument_key, token, _cache_window):
+    isin = instrument_key.split("|", 1)[1]
+    rows = _data(f"fundamentals/{isin}/corporate-actions", token, version=2)
+    if not isinstance(rows, list):
+        raise TypeError("Corporate action data did not match the expected format")
+    return [
+        {"name": str(row["name"]), "date": str(row.get("expiry_date") or ""), "ratio": row.get("ratio")}
+        for row in rows[:25]
+        if isinstance(row, dict) and row.get("name")
+    ]
+
+
+def corporate_actions(instrument_key):
+    return _events(instrument_key, os.environ["QUANTENGINE_UPSTOX_ACCESS_TOKEN"], int(time.time()) // 3600)
+
+
+@lru_cache(maxsize=4)
+def _holidays(token, _cache_window):
+    rows = _data("market/holidays", token, version=2)
+    if not isinstance(rows, list):
+        raise TypeError("Market calendar did not match the expected format")
+    return [
+        {
+            "date": str(row["date"]),
+            "description": str(row.get("description") or ""),
+            "closed_exchanges": row.get("closed_exchanges") or [],
+        }
+        for row in rows
+        if isinstance(row, dict) and row.get("date")
+    ]
+
+
+def market_holidays():
+    return _holidays(os.environ["QUANTENGINE_UPSTOX_ACCESS_TOKEN"], int(time.time()) // 86400)

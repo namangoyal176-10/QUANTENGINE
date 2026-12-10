@@ -26,10 +26,11 @@ export const pct = (value: number | string | null | undefined) => value == null 
 export const number = (value: number | null | undefined) => value == null ? "—" : new Intl.NumberFormat("en-IN", { maximumFractionDigits: 2 }).format(value);
 
 export type Candle = { date: string; open: number; high: number; low: number; close: number; volume: number };
-export type DataSource = { kind: string; source: string; as_of: string; dataset_version: string };
+export type DataSource = { kind: string; source: string; as_of: string; dataset_version: string; freshness?: string };
 export type Headline = { title: string; url: string; source?: string; as_of?: string };
 export type Stock = {
   symbol: string; name: string; sector: string; close: number; change: number; data: DataSource;
+  returns?: Record<string, number>; chart_period?: string;
   news?: Headline[] | null; fundamentals?: { source: string; ratios: { name: string; company: string; sector: string }[] } | null; candles: Candle[]; technical: Record<string, number | string | boolean | null>;
 };
 export type Quote = Omit<Stock, "candles" | "technical"> & { regime: string; relative_volume: number | null; volatility: number | null; breakout: boolean };

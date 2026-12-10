@@ -236,3 +236,82 @@ def test_prediction_is_recorded_without_publishing_probabilities(app):
         assert report["probabilities"] is None and report["validation"] is not None
         assert client.get("/prediction-history/INFY").json() == [report]
         assert not client.get("/prediction-history/TCS").json()
+
+
+def test_csv_import_repairs_unconfigured_source_and_remains_private(app, monkeypatch):
+    for key in ("QUANTENGINE_HISTORICAL_DIR", "QUANTENGINE_HISTORICAL_SOURCE"):
+        monkeypatch.delenv(key, raising=False)
+    rows = "date,open,high,low,close,volume\n2025-10-01,100,110,98,105,1000\n2025-10-03,105,120,104,115,2000\n"
+    payload = {"symbol": "RELIANCE", "source": "Authorized unit test fixture", "content": rows, "authorized": True}
+    with TestClient(app, headers=HEADERS) as a, TestClient(app, headers=HEADERS) as b:
+        register(a, "csv-owner")
+        register(b, "csv-other")
+        assert a.get("/stocks/RELIANCE?mode=historical").status_code == 503
+        assert a.post("/market-data/imports", json={**payload, "authorized": False}).status_code == 422
+        assert (
+            a.post(
+                "/market-data/imports", json={**payload, "content": rows.replace("2025-10-03", "2025-10-01")}
+            ).status_code
+            == 422
+        )
+        saved = a.post("/market-data/imports", json=payload)
+        assert saved.status_code == 200, saved.text
+        assert saved.json()["quality"]["observations"] == 2
+        chart = a.get("/stocks/RELIANCE?mode=historical").json()
+        assert (chart["data"]["kind"], chart["data"]["source"], chart["close"]) == (
+            "historical",
+            payload["source"],
+            115,
+        )
+        assert chart["data"]["freshness"] == "stale"
+        assert a.post("/market-data/test?provider=historical").json()["ok"]
+        assert a.get("/market-data/status").json()["checks"]["historical"]["last_success"]
+        assert b.get("/stocks/RELIANCE?mode=historical").status_code == 503
+        assert b.get("/market-data/status").json()["imports"] == []
+        assert b.post("/market-data/test?provider=historical").json()["data"] is None
+        assert (
+            a.get("/market-data/catalogue?q=reliance").json()["items"][0]["coverage"]["imported_as_of"]
+            == "2025-10-03"
+        )
+        assert b.get("/market-data/catalogue?q=reliance").json()["items"][0]["coverage"]["imported_as_of"] is None
+
+
+def test_catalogue_search_through_synced_company_and_coverage(app, monkeypatch):
+    from engines import catalogue
+
+    items = {
+        "AXISBANK": {
+            "symbol": "AXISBANK",
+            "kind": "equity",
+            "exchange": "NSE",
+            "name": "Axis Bank",
+            "instrument_key": "NSE_EQ|fixture23",
+            "sector": "Banking",
+        }
+    }
+    monkeypatch.setattr(catalogue, "download_master", lambda: items)
+    with TestClient(app, headers=HEADERS) as client:
+        assert client.post("/market-data/catalogue/refresh").status_code == 401
+        register(client, "catalogue-owner")
+        assert client.post("/market-data/catalogue/refresh").json()["instruments"] == 1
+        search = client.get("/market-data/catalogue?q=axis&sector=Banking&limit=1").json()
+        assert search["total"] == 1
+        assert search["items"][0]["symbol"] == "AXISBANK"
+        assert not search["items"][0]["coverage"]["demo"]
+        assert client.get("/market-data/catalogue?offset=1").json()["items"] == []
+
+
+def test_forward_recording_refuses_stale_history(app):
+    rows = "date,open,high,low,close,volume\n2025-10-01,100,110,98,105,1000\n2025-10-03,105,120,104,115,2000\n"
+    with TestClient(app, headers=HEADERS) as client:
+        register(client, "forecast-owner")
+        assert client.post(
+            "/market-data/imports",
+            json={"symbol": "TCS", "source": "Stale unit fixture", "content": rows, "authorized": True},
+        ).is_success
+        response = client.post(
+            "/forward-evaluation/record",
+            json={"symbol": "TCS", "mode": "historical", "horizon": 5, "algorithm": "lightgbm"},
+        )
+        assert response.status_code == 409
+        assert client.get("/forward-evaluation/TCS").json() == []
