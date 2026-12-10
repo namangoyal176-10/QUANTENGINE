@@ -33,7 +33,7 @@ export function VerifyEmail() {
     finally { setBusy(false); }
   }
   return <main className="auth-wrap"><Brand /><section className="panel auth-card">
-    <h1>Verify your email</h1><p className="muted">Use the verification link sent to your email address to activate your account.</p>
+    <h1>Verify your email</h1><p className="muted">Open the confirmation link from your email to activate your account, or request a new link below.</p>
     <form className="stack" onSubmit={submit}>
       {!token && <label>Email<input type="email" autoComplete="email" required value={email} onChange={event => setEmail(event.target.value)} /></label>}
       <button className="button primary" disabled={busy}>{busy ? "Working…" : token ? "Verify email" : "Resend verification link"}</button>

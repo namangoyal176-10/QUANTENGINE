@@ -52,13 +52,32 @@ jobs:
         run: |
           alembic upgrade head
           PYTHONPATH=.:apps/api uvicorn quantengine.main:app --host 127.0.0.1 --port 8001 > api-ci.log 2>&1 &
+          api_pid=$!
           npm --prefix apps/web run start -- --hostname 127.0.0.1 > web-ci.log 2>&1 &
+          web_pid=$!
+          trap 'kill "$api_pid" "$web_pid" 2>/dev/null || true' EXIT
           for attempt in $(seq 1 30); do
             if curl -fs http://127.0.0.1:3000/api/health; then break; fi
             sleep 1
           done
           curl -fs http://127.0.0.1:3000/api/health
-          QUANTENGINE_SCREENSHOTS="$RUNNER_TEMP/quantengine-screenshots" npm --prefix apps/web run e2e
+          QUANTENGINE_SCREENSHOTS="$RUNNER_TEMP/quantengine-screenshots" npm --prefix apps/web run e2e -- --grep-invert 'Resend-backed'
+          kill "$api_pid"
+          wait "$api_pid" || true
+          export QE_TEST_OUTBOX="$RUNNER_TEMP/quantengine-resend-fixture.jsonl"
+          export QUANTENGINE_DATABASE_URL="sqlite:///$RUNNER_TEMP/quantengine-recovery.db"
+          export QUANTENGINE_RESEND_API_KEY="re_browser_fixture"
+          export QUANTENGINE_RESEND_FROM="QuantEngine Test <test@example.com>"
+          export QUANTENGINE_PUBLIC_ORIGIN="http://127.0.0.1:3000"
+          alembic upgrade head
+          PYTHONPATH=tests:.:apps/api uvicorn recovery_fixture_app:app --host 127.0.0.1 --port 8001 > recovery-ci.log 2>&1 &
+          api_pid=$!
+          for attempt in $(seq 1 30); do
+            if curl -fs http://127.0.0.1:3000/api/health; then break; fi
+            sleep 1
+          done
+          curl -fs http://127.0.0.1:3000/api/health
+          npm --prefix apps/web run e2e -- recovery.spec.ts --grep 'Resend-backed'
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -72,3 +91,4 @@ jobs:
             apps/web/test-results/
             api-ci.log
             web-ci.log
+            recovery-ci.log

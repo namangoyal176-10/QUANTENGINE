@@ -8,6 +8,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { api, type Session } from "./api";
 import { Brand } from "./brand";
+import { passwordStrength } from "./password-strength";
 import { authPath, dashboardPath, workspaceMode, type WorkspaceMode } from "./navigation";
 
 const fields = z.object({
@@ -20,13 +21,6 @@ const oauthMessages: Record<string, string> = {
   register: "Create an account and accept the terms before using this provider for the first time.",
   cancelled: "Social sign-in was cancelled.",
 } as const;
-
-function passwordStrength(password: string) {
-  if (!password) return "Enter at least 12 characters";
-  if (password.length < 12) return "Too short";
-  const kinds = [/[a-z]/, /[A-Z]/, /[0-9]/, /[^\da-z]/i].filter(pattern => pattern.test(password)).length;
-  return password.length >= 16 && kinds >= 3 ? "Stronger password" : "Meets minimum length";
-}
 
 export function AuthForm({ signup, mode, destination, options, oauthError }: {
   signup: boolean; mode?: WorkspaceMode; destination?: string;

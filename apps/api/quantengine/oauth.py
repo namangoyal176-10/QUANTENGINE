@@ -9,12 +9,13 @@ from typing import Literal
 from urllib.parse import urlencode, urlsplit
 
 import httpx
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Request
 from fastapi.responses import RedirectResponse
 from pydantic import EmailStr, TypeAdapter, ValidationError
 from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 
+from quantengine import mail
 from quantengine.auth import digest, new_account, rate_limit, replace_session, timestamp
 from quantengine.db import Account, OAuthAttempt, OAuthIdentity, transaction
 
@@ -159,7 +160,7 @@ def verified_identity(provider, config, code, verifier):
 
 
 @router.get("/{provider}/callback")
-def complete(provider: Provider, request: Request, state: str = "", code: str = ""):
+def complete(provider: Provider, request: Request, background: BackgroundTasks, state: str = "", code: str = ""):
     rate_limit(request, "oauth-callback", 20, seconds=300)
     config = oauth_config(provider)
     cookie = request.cookies.get(flow_cookie(provider), "").split(".")
@@ -178,6 +179,7 @@ def complete(provider: Provider, request: Request, state: str = "", code: str = 
         subject, email, name = verified_identity(provider, config, code, verifier)
         with transaction(request.app.state.engine, write=True) as db:
             identity = db.get(OAuthIdentity, (provider, subject))
+            is_new = identity is None
             if identity:
                 account = db.get(Account, identity.account_id)
             else:
@@ -197,5 +199,7 @@ def complete(provider: Provider, request: Request, state: str = "", code: str = 
             replace_session(db, request, response, account)
     except (httpx.HTTPError, IntegrityError, KeyError, StopIteration, TypeError, ValidationError, ValueError):
         return authorization_error("invalid")
+    if is_new and (mailbox := mail.configuration()):
+        background.add_task(mail.send_welcome, mailbox, email, name)
     response.delete_cookie(flow_cookie(provider), path="/api/auth/oauth", secure=config[2].startswith("https://"))
     return response

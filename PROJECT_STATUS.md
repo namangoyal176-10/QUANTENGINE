@@ -9,11 +9,11 @@
 - The scanner supports trend, volume, momentum, breakout and relative strength, with horizon, regime, liquidity and volatility filters. The validated-strategies filter returns no matches without independent evidence.
 - The model page runs logistic regression and CPU XGBoost with purged chronological train/calibration/test periods, a prevalence baseline and persistent evaluation metrics. Forecast probabilities remain withheld pending independent forward validation.
 - Paper orders support market, limit, stop, target and stop/target brackets, with cancellation, cash and share reservations, and idempotent processing. Wallet figures reconcile to immutable fills. Paper trading records and wallets are isolated per registered account.
-- Optional SMTP recovery and private Upstox data are wired to environment configuration. Historical CSV and synthetic data continue to work without external credentials.
+- Optional Resend recovery and private Upstox data are wired to environment configuration. Historical CSV and synthetic data continue to work without external credentials.
 
 ## Verification and constraints
 
-See [GitHub Actions](https://github.com/namangoyal176-10/QUANTENGINE/actions/workflows/ci.yml) for backend, frontend, build, dependency and Chromium browser results. The local host uses a production Next.js build and a separate PostgreSQL database. External SMTP delivery and an authenticated Upstox feed require credentials. Their application behavior is exercised with stand-ins in automated tests. The NSE instrument symbols were checked against the public provider instrument master. Public live data distribution requires a separate authorized data source and applicable licensing review.
+See [GitHub Actions](https://github.com/namangoyal176-10/QUANTENGINE/actions/workflows/ci.yml) for backend, frontend, build, dependency and Chromium browser results. The local host uses a production Next.js build and a separate PostgreSQL database. External Resend delivery and an authenticated Upstox feed require credentials. Their application behavior is exercised with stand-ins in automated tests. The NSE instrument symbols were checked against the public provider instrument master. Public live data distribution requires a separate authorized data source and applicable licensing review.
 
 Public actionable trade recommendations, unvalidated probability releases, real-money execution and public deployment remain unavailable. External provider news does not imply an independently validated sentiment score. Docker is configured but unavailable on this host.
 
@@ -46,7 +46,7 @@ Public actionable trade recommendations, unvalidated probability releases, real-
 - Server-rendered page checks and API dependencies require a registered session. Legacy guest cookies are rejected. Logout revokes the server session and clears the browser’s workspace state.
 - New accounts accept terms and select Beginner or Professional mode. Wallet initialization is fixed at ₹1,00,000 for new accounts. Existing balances, data, and mode preferences are preserved.
 - The profile menu includes account details, mode switching, password change, and logout. Strategy presets and new model evaluation histories are scoped per account.
-- Email verification and recovery use configured SMTP. Google and GitHub use verified identities and a one-time browser-bound authorization flow with PKCE when their backend credentials are set. Live SMTP delivery and third-party OAuth providers still require deployment configuration and a live acceptance check.
+- Email verification and recovery use configured Resend. Google and GitHub use verified identities and a one-time browser-bound authorization flow with PKCE when their backend credentials are set. Live Resend delivery and third-party OAuth providers still require deployment configuration and a live acceptance check.
 
 ## Live Market index and news repair
 
@@ -54,3 +54,8 @@ Public actionable trade recommendations, unvalidated probability releases, real-
 - Expanded Live Market to 15 index cards resolved from the Upstox NSE and BSE masters, added intraday sparklines and chart links, and added sample breadth, heatmap, volume-ranked views, a watchlist and venue catalogue filters.
 - Authorized Upstox headlines and official RBI press releases refresh periodically with deduplication, search and category filters. Article facts and rule-based sentiment interpretations appear separately. Exchange holidays and tracked company actions are listed when supplied.
 - Daily research shows its source date, generated time, index trends, volatility and research limitations. Uploaded historical CSV and owner-authorized Upstox candles can drive isolated virtual replay without affecting the existing synthetic paper ledger.
+
+
+## Password recovery and transactional email
+
+Password reset requests use privacy-preserving responses, per-IP and per-address limits, 15-minute hashed one-time tokens, and session revocation. The Resend integration sends reset and verification links, verified-registration welcomes, and security notifications after password changes. Browser tests use a test-only outbound HTTP fixture; live delivery requires a Resend sending key and a verified sender.

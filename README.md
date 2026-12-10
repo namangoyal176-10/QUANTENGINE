@@ -48,7 +48,23 @@ The adapter reads completed daily candles, timestamped quote snapshots, recent h
 
 ### Authentication and email delivery
 
-For email verification of new registrations and password recovery, set `QUANTENGINE_PUBLIC_ORIGIN` to your exact frontend URL and fill the SMTP host, sender and optional login variables from `.env.example`. The provider must support implicit TLS, normally on port 465. Verification links expire after 24 hours. Reset links expire after 30 minutes and each reset revokes existing sessions.
+For password recovery, email verification, welcome emails and password-change notifications, configure Resend on the backend.
+
+1. Sign in to [Resend Domains](https://resend.com/domains), add a domain or subdomain you control, and publish the DNS records shown in Resend. Wait until the sender domain is verified. Turn off click tracking for this transactional sender so recovery links open directly in QuantEngine. [Resend domain setup](https://resend.com/docs/dashboard/domains/introduction)
+2. Open [Resend API Keys](https://resend.com/api-keys). Click **Create API Key**, name it **QuantEngine AI**, choose **Sending access**, and restrict it to your verified domain. Copy the key when Resend displays it. Keep it in the backend secret environment. [Resend API key permissions](https://resend.com/changelog/new-api-key-permissions)
+3. Set these variables in the ignored backend `.env` file at the repository root. For the local Desktop installation it is `~/Desktop/QUANTENGINE/.env`. For a hosted application, use its exact public HTTPS URL for `QUANTENGINE_PUBLIC_ORIGIN`.
+
+   ```dotenv
+   QUANTENGINE_RESEND_API_KEY=''
+   QUANTENGINE_RESEND_FROM='QuantEngine AI <accounts@your-verified-domain.example>'
+   QUANTENGINE_PUBLIC_ORIGIN='http://localhost:3000'
+   ```
+
+4. Paste your key between the first line's quotes and replace the sender address with one on the verified domain. Run `chmod 600 .env`, restart the app, then request a reset for an account whose mailbox you control. Check Resend **Emails** for status and open the link on a device that can reach the configured frontend. The `onboarding@resend.dev` test sender can only deliver to your Resend account's own email address. [Resend test sender restriction](https://resend.com/docs/knowledge-base/403-error-resend-dev-domain)
+
+New password reset links expire in 15 minutes. Tokens are stored as SHA-256 digests, and a successful reset revokes outstanding links and all existing sessions. The request response is the same whether or not the account exists. A configured provider can accept a message and still fail delivery; confirm receipt in the mailbox or inspect the Resend event status. Verification links expire after 24 hours. Welcome email follows verified registration. A password reset or an authenticated password change triggers a security notice. When Resend is unconfigured, the recovery form displays that state and new password registrations follow the existing local setup flow.
+
+The browser test suite runs a separate, test-only Resend HTTP fixture and follows the generated verification and reset links through the real application. It does not contact Resend or send mail.
 
 Google and GitHub are optional. Create a Google Web OAuth client or a GitHub OAuth App and register the exact callback path for your frontend origin. For local use this is `http://localhost:3000/api/auth/oauth/google/callback` or `http://localhost:3000/api/auth/oauth/github/callback`. Set `QUANTENGINE_PUBLIC_ORIGIN` and the corresponding `QUANTENGINE_GOOGLE_CLIENT_ID` and `QUANTENGINE_GOOGLE_CLIENT_SECRET`, or `QUANTENGINE_GITHUB_CLIENT_ID` and `QUANTENGINE_GITHUB_CLIENT_SECRET`, on the backend. Hosted OAuth requires HTTPS and `QUANTENGINE_SECURE_COOKIE=1`. Password accounts continue signing in with email unless they were originally created with a provider. Social sign-up requires acceptance of the terms and a verified provider email. [Google OAuth configuration](https://developers.google.com/identity/protocols/oauth2/web-server) · [GitHub OAuth configuration](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps)
 

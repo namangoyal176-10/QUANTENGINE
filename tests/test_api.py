@@ -1,11 +1,13 @@
+import json
 from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
 from uuid import uuid4
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
-from quantengine import auth
-from quantengine.db import Base, make_engine
+from quantengine import auth, mail
+from quantengine.db import Base, PasswordReset, make_engine, transaction
 from quantengine.main import create_app
 
 HEADERS = {"X-Quantengine-Request": "1"}
@@ -190,13 +192,28 @@ def test_conditional_orders_reserve_capital_and_fill_once(app):
         assert a.get("/paper").json()["holdings"][0]["available_shares"] == 30
 
 
-def test_password_reset_is_single_use_and_revokes_sessions(app, monkeypatch):
-    for name in ("HOST", "FROM"):
-        monkeypatch.setenv(f"QUANTENGINE_SMTP_{name}", "example.com")
+@pytest.fixture
+def resend_messages(monkeypatch):
+    monkeypatch.setenv("QUANTENGINE_RESEND_API_KEY", "re_fixture_only")
+    monkeypatch.setenv("QUANTENGINE_RESEND_FROM", "QuantEngine AI <support@example.com>")
     monkeypatch.setenv("QUANTENGINE_PUBLIC_ORIGIN", "http://localhost:3000")
-    received = {}
-    monkeypatch.setattr(auth, "send_recovery", lambda email, token: received.update({email: token}))
-    monkeypatch.setattr(auth, "deliver_verification", lambda email, token: received.update({email: token}))
+    received = []
+
+    def send(request):
+        assert request.method == "POST" and str(request.url) == mail.RESEND_EMAILS
+        assert request.headers["authorization"] == "Bearer re_fixture_only"
+        received.append(json.loads(request.content))
+        return httpx.Response(200, json={"id": str(uuid4())})
+
+    monkeypatch.setattr(mail, "http_client", lambda: httpx.Client(transport=httpx.MockTransport(send)))
+    return received
+
+
+def email_token(message, path):
+    return message["text"].split(f"/{path}#token=", 1)[1].split()[0]
+
+
+def test_password_reset_is_single_use_and_revokes_sessions(app, resend_messages):
     with TestClient(app, headers=HEADERS) as client:
         email = "recovery@example.com"
         registration = client.post(
@@ -204,7 +221,12 @@ def test_password_reset_is_single_use_and_revokes_sessions(app, monkeypatch):
             json={"email": email, "password": PASSWORD, "name": "Recovery", "accepted_terms": True},
         )
         assert registration.json() == {"verification_required": True}
-        assert client.post("/auth/verification/confirm", json={"token": received[email]}).status_code == 204
+        assert (
+            client.post(
+                "/auth/verification/confirm", json={"token": email_token(resend_messages[-1], "verify-email")}
+            ).status_code
+            == 204
+        )
         assert client.post("/auth/login", json={"email": email, "password": PASSWORD}).is_success
         response = client.post("/auth/password/request", json={"email": email})
         assert response.status_code == 202
@@ -212,8 +234,18 @@ def test_password_reset_is_single_use_and_revokes_sessions(app, monkeypatch):
             response.json() == client.post("/auth/password/request", json={"email": "unknown@example.com"}).json()
         )
         old_cookie = client.cookies.get("qe_session")
-        payload = {"token": received[email], "password": "Another-strong-phrase!"}
+        assert resend_messages[-2]["subject"] == "Welcome to QuantEngine AI"
+        reset_message = resend_messages[-1]
+        assert "15 minutes" in reset_message["html"] and "15 minutes" in reset_message["text"]
+        payload = {"token": email_token(reset_message, "reset-password"), "password": "Another-strong-phrase!"}
+        with transaction(app.state.engine) as db:
+            assert db.get(PasswordReset, payload["token"]) is None
+            saved = db.get(PasswordReset, auth.digest(payload["token"]))
+            assert 895 <= saved.expires - auth.timestamp() <= 900
         assert client.post("/auth/password/reset", json=payload).status_code == 204
+        assert resend_messages[-1]["subject"] == "Your QuantEngine AI password changed"
+        with transaction(app.state.engine) as db:
+            assert db.get(PasswordReset, auth.digest(payload["token"])) is None
         assert client.get("/auth/me", headers={"Cookie": f"qe_session={old_cookie}"}).status_code == 401
         assert client.post("/auth/password/reset", json=payload).status_code == 400
         assert client.post("/auth/login", json={"email": email, "password": PASSWORD}).status_code == 401
@@ -449,15 +481,7 @@ def test_live_dashboard_isolates_private_quotes_from_other_accounts_and_demo(app
         assert guest.get("/live-market").json()["data_status"] == "Demo Data"
 
 
-def test_verification_blocks_login_and_uses_single_use_links(app, monkeypatch):
-    for key, value in {
-        "SMTP_HOST": "example.com",
-        "SMTP_FROM": "support@example.com",
-        "PUBLIC_ORIGIN": "http://localhost:3000",
-    }.items():
-        monkeypatch.setenv(f"QUANTENGINE_{key}", value)
-    sent = []
-    monkeypatch.setattr(auth, "deliver_verification", lambda email, token: sent.append((email, token)))
+def test_verification_blocks_login_and_uses_single_use_links(app, resend_messages):
     credentials = {"email": "verify@example.com", "password": PASSWORD}
     registration = {**credentials, "name": "Verify", "accepted_terms": True}
     with TestClient(app, headers=HEADERS) as client:
@@ -466,10 +490,10 @@ def test_verification_blocks_login_and_uses_single_use_links(app, monkeypatch):
         assert response.status_code == 201 and "set-cookie" not in response.headers
         assert client.post("/auth/register", json=registration).status_code == 409
         assert client.post("/auth/login", json=credentials).status_code == 403
-        first = sent[-1][1]
+        first = email_token(resend_messages[-1], "verify-email")
         assert client.post("/auth/verification/resend", json={"email": credentials["email"]}).status_code == 202
         assert client.post("/auth/verification/confirm", json={"token": first}).status_code == 400
-        payload = {"token": sent[-1][1]}
+        payload = {"token": email_token(resend_messages[-1], "verify-email")}
         assert client.post("/auth/verification/confirm", json=payload).status_code == 204
         assert client.post("/auth/verification/confirm", json=payload).status_code == 400
         assert client.post("/auth/login", json=credentials).json()["profile"]["onboarding_required"]
@@ -577,3 +601,63 @@ def test_historical_paper_replay_uses_frozen_authorized_next_open(app):
         assert updated["candles"][-1]["date"] == rows[-15].date
         assert Decimal(updated["events"][0]["price"]) == Decimal(str(rows[-15].open)).quantize(Decimal(".01"))
         assert owner.get("/paper").json()["cash"] == "100000.00"
+
+
+def test_recovery_honestly_reports_unconfigured_delivery(app, monkeypatch):
+    monkeypatch.delenv("QUANTENGINE_RESEND_API_KEY", raising=False)
+    with TestClient(app, headers=HEADERS) as client:
+        assert not client.get("/auth/integrations").json()["password_reset"]
+        response = client.post("/auth/password/request", json={"email": "anyone@example.com"})
+        assert response.status_code == 503
+
+
+def test_recovery_expiration_and_address_throttle(app, monkeypatch):
+    with TestClient(app, headers=HEADERS) as client:
+        register(client, "short-reset")
+        monkeypatch.setenv("QUANTENGINE_RESEND_API_KEY", "re_fixture_only")
+        monkeypatch.setenv("QUANTENGINE_RESEND_FROM", "support@example.com")
+        monkeypatch.setenv("QUANTENGINE_PUBLIC_ORIGIN", "http://localhost:3000")
+        sent = []
+        monkeypatch.setattr(mail, "send_reset", lambda mailbox, email, token, minutes: not sent.append(token))
+        for _ in range(3):
+            assert (
+                client.post("/auth/password/request", json={"email": "short-reset@example.com"}).status_code == 202
+            )
+            assert (
+                client.post("/auth/password/request", json={"email": "unknown-short@example.com"}).status_code
+                == 202
+            )
+        for email in ("short-reset@example.com", "unknown-short@example.com"):
+            assert client.post("/auth/password/request", json={"email": email}).status_code == 429
+        assert len(sent) == 3
+        later = auth.timestamp() + 901
+        monkeypatch.setattr(auth, "timestamp", lambda: later)
+        response = client.post(
+            "/auth/password/reset", json={"token": sent[-1], "password": "Expired-test-password!"}
+        )
+        assert response.status_code == 400
+        assert client.get("/auth/me").is_success
+
+
+def test_resend_rejection_preserves_public_response_and_discards_failed_token(app, monkeypatch):
+    with TestClient(app, headers=HEADERS) as client:
+        register(client, "provider-reject")
+        monkeypatch.setenv("QUANTENGINE_RESEND_API_KEY", "re_fixture_only")
+        monkeypatch.setenv("QUANTENGINE_RESEND_FROM", "support@example.com")
+        monkeypatch.setenv("QUANTENGINE_PUBLIC_ORIGIN", "http://localhost:3000")
+        monkeypatch.setattr(
+            mail,
+            "http_client",
+            lambda: httpx.Client(
+                transport=httpx.MockTransport(
+                    lambda request: httpx.Response(403, json={"message": "sender rejected"})
+                )
+            ),
+        )
+        actual = client.post("/auth/password/request", json={"email": "provider-reject@example.com"})
+        unknown = client.post("/auth/password/request", json={"email": "unknown-provider@example.com"})
+        assert actual.status_code == 202 and actual.json() == unknown.json()
+        with transaction(app.state.engine) as db:
+            from sqlalchemy import select
+
+            assert db.scalars(select(PasswordReset)).first() is None

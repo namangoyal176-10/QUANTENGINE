@@ -3,28 +3,27 @@
 import hashlib
 import os
 import secrets
-import smtplib
-import ssl
 import time
 from collections import OrderedDict, deque
-from email.message import EmailMessage
 from threading import Lock
 from typing import Literal
 from uuid import uuid4
 
 from argon2 import PasswordHasher
 from argon2.exceptions import VerificationError
-from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Request, Response
 from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 
+from quantengine import mail
 from quantengine.db import Account, EmailVerification, LoginSession, PasswordReset, find_account, transaction
 
 router = APIRouter(prefix="/auth", tags=["authentication"])
 hasher = PasswordHasher()
 dummy_hash = hasher.hash(secrets.token_urlsafe(32))
 cookie_name = "qe_session"
+RESET_MINUTES = 15
 limits = OrderedDict()
 limits_lock = Lock()
 
@@ -72,8 +71,8 @@ def timestamp():
     return int(time.time())
 
 
-def rate_limit(request, bucket, cap, *, seconds=900):
-    address = request.client.host if request.client else "unknown"
+def rate_limit(request, bucket, cap, *, seconds=900, identity=None):
+    address = identity or (request.client.host if request.client else "unknown")
     now = timestamp()
     with limits_lock:
         key = (bucket, address)
@@ -160,10 +159,11 @@ def replace_session(db, request, response, account, remember=False):
 
 
 @router.post("/register", status_code=201)
-def register(data: Registration, request: Request, response: Response):
+def register(data: Registration, request: Request, response: Response, background: BackgroundTasks):
     rate_limit(request, "register", 30)
     validate_password(data.password, data.email)
-    needs_verification = recovery_configured()
+    mailbox = mail.configuration()
+    needs_verification = mailbox is not None
     account = new_account(
         data.email, data.name, hasher.hash(data.password), verification=needs_verification, mode=data.mode
     )
@@ -179,7 +179,7 @@ def register(data: Registration, request: Request, response: Response):
     except IntegrityError as exc:
         raise HTTPException(409, "This email is already registered") from exc
     if needs_verification:
-        deliver_verification(account.email, token)
+        background.add_task(mail.send_verification, mailbox, account.email, token)
         return {"verification_required": True}
     return public_profile(account)
 
@@ -264,11 +264,12 @@ def delete_account(data: Credentials, request: Request, response: Response):
 def integrations():
     from quantengine.oauth import oauth_config
 
+    email_available = mail.configuration() is not None
     return {
         "google": oauth_config("google") is not None,
         "github": oauth_config("github") is not None,
-        "email_verification": recovery_configured(),
-        "password_reset": recovery_configured(),
+        "email_verification": email_available,
+        "password_reset": email_available,
         "two_factor": False,
     }
 
@@ -282,71 +283,38 @@ class RecoveryPassword(BaseModel):
     password: str = Field(min_length=12, max_length=128)
 
 
-def recovery_configured():
-    return all(
-        os.getenv(name)
-        for name in (
-            "QUANTENGINE_SMTP_HOST",
-            "QUANTENGINE_SMTP_FROM",
-            "QUANTENGINE_PUBLIC_ORIGIN",
+def prepare_reset(engine, mailbox, email):
+    token = secrets.token_urlsafe(32)
+    hashed = digest(token)
+    with transaction(engine, write=True) as db:
+        account = db.scalar(
+            select(Account).where(Account.email == email, Account.demo.is_(False)).with_for_update()
         )
-    )
-
-
-def send_recovery(email, token):
-    send_account_mail(email, "Reset your QuantEngine password", "reset-password", token, "30 minutes")
-
-
-def send_account_mail(email, subject, path, token, validity):
-    host = os.environ["QUANTENGINE_SMTP_HOST"]
-    sender = os.environ["QUANTENGINE_SMTP_FROM"]
-    origin = os.environ["QUANTENGINE_PUBLIC_ORIGIN"].rstrip("/")
-    message = EmailMessage()
-    message["From"], message["To"], message["Subject"] = sender, email, subject
-    message.set_content(
-        f"{subject} using this link within {validity}.\n"
-        f"{origin}/{path}#token={token}\n"
-        "If you did not request this change, you can ignore this message."
-    )
-    with smtplib.SMTP_SSL(
-        host, int(os.getenv("QUANTENGINE_SMTP_PORT", "465")), timeout=8, context=ssl.create_default_context()
-    ) as smtp:
-        if user := os.getenv("QUANTENGINE_SMTP_USER"):
-            smtp.login(user, os.environ["QUANTENGINE_SMTP_PASSWORD"])
-        smtp.send_message(message)
+        if account is None:
+            return
+        now = timestamp()
+        db.execute(delete(PasswordReset).where(PasswordReset.expires <= now))
+        db.add(PasswordReset(token=hashed, account_id=account.id, expires=now + RESET_MINUTES * 60))
+    if not mail.send_reset(mailbox, account.email, token, RESET_MINUTES):
+        with transaction(engine, write=True) as db:
+            db.execute(delete(PasswordReset).where(PasswordReset.token == hashed))
 
 
 @router.post("/password/request", status_code=202)
-def request_recovery(data: RecoveryEmail, request: Request):
-    rate_limit(request, "recovery", 6)
-    if not recovery_configured():
+def request_recovery(data: RecoveryEmail, request: Request, background: BackgroundTasks):
+    mailbox = mail.configuration()
+    if mailbox is None:
         raise HTTPException(503, "Password recovery email is not configured on this server")
-    token = secrets.token_urlsafe(32)
-    target = None
-    with transaction(request.app.state.engine, write=True) as db:
-        account = db.scalar(select(Account).where(Account.email == data.email.casefold()).with_for_update())
-        if account:
-            target = account.email
-            db.execute(
-                delete(PasswordReset).where(
-                    (PasswordReset.account_id == account.id) | (PasswordReset.expires <= timestamp())
-                )
-            )
-            db.add(PasswordReset(token=digest(token), account_id=account.id, expires=timestamp() + 1800))
-    if target:
-        try:
-            send_recovery(target, token)
-        except (OSError, smtplib.SMTPException, ValueError, KeyError):
-            # Keep the response identical for registered and unknown addresses.
-            with transaction(request.app.state.engine, write=True) as db:
-                db.execute(delete(PasswordReset).where(PasswordReset.token == digest(token)))
-    return {
-        "message": "If the address is registered and email delivery succeeds, a reset link will arrive shortly."
-    }
+    rate_limit(request, "recovery-ip", 10)
+    address = data.email.casefold()
+    rate_limit(request, "recovery-address", 3, identity=digest(address))
+    # Send outside the response path for both registered and unregistered addresses.
+    background.add_task(prepare_reset, request.app.state.engine, mailbox, address)
+    return {"message": "If an account exists and email delivery succeeds, a reset link will arrive shortly."}
 
 
 @router.post("/password/reset", status_code=204)
-def reset_password(data: RecoveryPassword, request: Request, response: Response):
+def reset_password(data: RecoveryPassword, request: Request, response: Response, background: BackgroundTasks):
     rate_limit(request, "reset", 10)
     hashed = digest(data.token)
     with transaction(request.app.state.engine, write=True) as db:
@@ -360,13 +328,8 @@ def reset_password(data: RecoveryPassword, request: Request, response: Response)
         db.execute(delete(PasswordReset).where(PasswordReset.account_id == account.id))
         db.execute(delete(LoginSession).where(LoginSession.account_id == account.id))
     response.delete_cookie(cookie_name, path="/", secure=os.getenv("QUANTENGINE_SECURE_COOKIE") == "1")
-
-
-def deliver_verification(email, token):
-    try:
-        send_account_mail(email, "Verify your QuantEngine email", "verify-email", token, "24 hours")
-    except (OSError, smtplib.SMTPException, ValueError, KeyError):
-        pass
+    if mailbox := mail.configuration():
+        background.add_task(mail.send_password_changed, mailbox, account.email)
 
 
 class VerificationToken(BaseModel):
@@ -374,9 +337,10 @@ class VerificationToken(BaseModel):
 
 
 @router.post("/verification/resend", status_code=202)
-def resend_verification(data: RecoveryEmail, request: Request):
+def resend_verification(data: RecoveryEmail, request: Request, background: BackgroundTasks):
     rate_limit(request, "verification-resend", 6)
-    if not recovery_configured():
+    mailbox = mail.configuration()
+    if mailbox is None:
         raise HTTPException(503, "Verification email is not configured")
     token = secrets.token_urlsafe(32)
     target = None
@@ -386,12 +350,12 @@ def resend_verification(data: RecoveryEmail, request: Request):
             target = account.email
             db.merge(EmailVerification(account_id=account.id, token=digest(token), expires=timestamp() + 86400))
     if target:
-        deliver_verification(target, token)
+        background.add_task(mail.send_verification, mailbox, target, token)
     return {"message": "If verification is required, a new link will be sent."}
 
 
 @router.post("/verification/confirm", status_code=204)
-def verify_email(data: VerificationToken, request: Request):
+def verify_email(data: VerificationToken, request: Request, background: BackgroundTasks):
     rate_limit(request, "verification-confirm", 15)
     with transaction(request.app.state.engine, write=True) as db:
         hashed = digest(data.token)
@@ -406,6 +370,8 @@ def verify_email(data: VerificationToken, request: Request):
             "email_verified_at": timestamp(),
         }
         db.delete(verification)
+    if mailbox := mail.configuration():
+        background.add_task(mail.send_welcome, mailbox, account.email, account.profile.get("name") or "Analyst")
 
 
 class PasswordChange(BaseModel):
@@ -414,7 +380,7 @@ class PasswordChange(BaseModel):
 
 
 @router.post("/password/change", status_code=204)
-def change_password(data: PasswordChange, request: Request, response: Response):
+def change_password(data: PasswordChange, request: Request, response: Response, background: BackgroundTasks):
     rate_limit(request, "password-change", 8)
     with transaction(request.app.state.engine, write=True) as db:
         account = current(db, request, write=True)
@@ -429,3 +395,5 @@ def change_password(data: PasswordChange, request: Request, response: Response):
         db.execute(delete(PasswordReset).where(PasswordReset.account_id == account.id))
         db.execute(delete(LoginSession).where(LoginSession.account_id == account.id))
         issue_session(db, response, account, 86400, False)
+    if mailbox := mail.configuration():
+        background.add_task(mail.send_password_changed, mailbox, account.email)

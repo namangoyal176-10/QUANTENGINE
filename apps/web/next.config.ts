@@ -10,7 +10,7 @@ const config: NextConfig = {
       { key: "X-Content-Type-Options", value: "nosniff" },
       { key: "X-Frame-Options", value: "DENY" },
       { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
-    ] }, ...["/terminal/:path*", "/overview", "/onboarding", "/login", "/register"].map(source => ({
+    ] }, ...["/terminal/:path*", "/overview", "/onboarding", "/login", "/register", "/forgot-password", "/reset-password", "/verify-email"].map(source => ({
       source, headers: [{ key: "Cache-Control", value: "private, no-store, max-age=0" }],
     }))];
   },
