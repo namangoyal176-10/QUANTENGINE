@@ -1,0 +1,10 @@
+.git
+.venv
+.env
+.env.*
+**/node_modules
+**/.next
+**/__pycache__
+quantengine.db*
+**/test-results
+**/playwright-report

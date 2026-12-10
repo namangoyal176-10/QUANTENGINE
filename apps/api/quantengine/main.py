@@ -1,0 +1,48 @@
+"""QuantEngine ASGI application."""
+
+import os
+
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from sqlalchemy import text
+
+from quantengine import auth, research, workspace
+from quantengine.db import engine
+
+
+def create_app(database=engine):
+    app = FastAPI(title="QuantEngine AI", version="0.1.0")
+    app.state.engine = database
+    origins = set(os.getenv("QUANTENGINE_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000").split(","))
+
+    @app.exception_handler(RequestValidationError)
+    async def validation_error(_request: Request, error: RequestValidationError):
+        fields = [{"loc": item["loc"], "type": item["type"], "msg": item["msg"]} for item in error.errors()]
+        return JSONResponse({"detail": fields}, status_code=422)
+
+    @app.middleware("http")
+    async def secure_requests(request: Request, call_next):
+        if request.method in {"POST", "PUT", "DELETE", "PATCH"}:
+            origin = request.headers.get("origin")
+            if request.headers.get("x-quantengine-request") != "1" or (origin and origin not in origins):
+                return JSONResponse({"detail": "Request origin or app header rejected"}, status_code=403)
+        response = await call_next(request)
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Referrer-Policy"] = "same-origin"
+        return response
+
+    @app.get("/health", tags=["system"])
+    def health():
+        with database.connect() as connection:
+            connection.execute(text("SELECT 1"))
+        return {"status": "ok", "database": database.dialect.name, "paper": "synthetic"}
+
+    app.include_router(auth.router)
+    app.include_router(research.router)
+    app.include_router(workspace.router)
+    return app
+
+
+app = create_app()

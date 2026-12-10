@@ -1,0 +1,7 @@
+[tool.ruff]
+line-length = 115
+target-version = "py313"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = [".", "apps/api"]

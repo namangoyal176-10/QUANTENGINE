@@ -1,0 +1,92 @@
+from dataclasses import replace
+
+import pytest
+
+from engines.backtesting import BacktestConfig, compare, exit_price, run
+from engines.execution import ExchangeCommand, match
+from engines.indicators import ema, rsi, sma, technical
+from engines.market_data import Candle, demo_candles, historical
+from engines.prediction import evaluate
+from engines.risk import portfolio
+
+
+def test_indicators_and_causal_resistance():
+    assert sma([1, 2, 3], 2) == 2.5
+    assert ema([1, 2, 3], 2) == 2.5
+    assert rsi(list(range(15))) == 100
+    assert rsi([5] * 15) == 50
+    assert rsi([1, 2]) is None
+    rows = demo_candles("RELIANCE")[:100]
+    values = technical(rows)
+    assert values["support"] == min(row.low for row in rows[-21:-1])
+    assert values["resistance"] == max(row.high for row in rows[-21:-1])
+
+
+def test_simulation_exit_order_and_gap():
+    row = Candle("2024-01-02", 100, 120, 80, 100, 1000)
+    assert exit_price(row, 90, 110, False) == (90, "stop")
+    assert exit_price(replace(row, open=82), 90, 110, False) == (82, "stop gap")
+    assert exit_price(replace(row, open=115), 90, 110, False) == (110, "target gap")
+
+
+def test_backtest_causality_and_comparison():
+    rows = demo_candles("RELIANCE")
+    altered_future = rows[:300] + tuple(replace(candle, close=candle.close * 3) for candle in rows[300:])
+    config = BacktestConfig()
+    assert run(rows, "breakout", config, end=300) == run(altered_future, "breakout", config, end=300)
+    result = compare(rows[:420], ["breakout", "ema", "reversion"], config, "synthetic")
+    assert result["outcome"] == "NO VALIDATED STRATEGY"
+    for item in result["reports"]:
+        assert item["development"]["equity"][-1]["date"] < item["holdout"]["equity"][0]["date"]
+        assert all(fill["entry_date"] <= fill["exit_date"] for fill in item["holdout"]["trades"])
+
+
+def test_historical_csv_checks_duplicates(tmp_path, monkeypatch):
+    monkeypatch.setenv("QUANTENGINE_HISTORICAL_DIR", str(tmp_path))
+    monkeypatch.setenv("QUANTENGINE_HISTORICAL_SOURCE", "test source")
+    p = tmp_path / "TCS.csv"
+    p.write_text("date,open,high,low,close,volume\n2024-01-02,100,102,98,101,123\n2024-01-03,101,104,99,103,135\n")
+    rows, source, version = historical("TCS")
+    assert len(rows) == 2 and source == "test source" and version
+    p.write_text(p.read_text() + "2024-01-03,103,104,99,103,135\n")
+    with pytest.raises(LookupError):
+        historical("TCS")
+
+
+def test_baseline_withholds_synthetic_forecasts_and_produces_holdout_scores():
+    rows = demo_candles("INFY")
+    result = evaluate(rows, 5, "fixture", "synthetic")
+    assert result["probabilities"] is None
+    assert result["validation"]["holdout_start"] < rows[-1].date
+    assert result["validation"]["samples"] > 100
+    assert result["validation"]["log_loss"] > 0
+    assert 0 < result["validation"]["brier"] < 2
+    assert result["validation"]["reliability"]
+
+
+def test_exchange_price_time_partial_cancel_and_duplicate():
+    commands = [
+        {"command": "limit", "id": "expensive", "side": "sell", "quantity": 10, "ticks": 1001},
+        {"command": "limit", "id": "first", "side": "sell", "quantity": 8, "ticks": 1000},
+        {"command": "limit", "id": "second", "side": "sell", "quantity": 8, "ticks": 1000},
+        {"command": "market", "id": "buyer", "side": "buy", "quantity": 10},
+        {"command": "cancel", "id": "second"},
+        {"command": "market", "id": "buyer", "side": "buy", "quantity": 1},
+    ]
+    result = match([ExchangeCommand.model_validate(command) for command in commands])
+    fills = [(event["maker"], event["quantity"]) for event in result["events"] if event["type"] == "fill"]
+    assert fills == [("first", 8), ("second", 2)]
+    assert result["asks"] == [{"id": "expensive", "quantity": 10, "ticks": 1001}]
+    assert result["bids"] == []
+    assert result["events"][-1]["reason"] == "Duplicate order ID"
+    assert any(event["type"] == "cancelled" and event["quantity"] == 6 for event in result["events"])
+
+
+def test_portfolio_stress_and_bootstrap_reproducibility():
+    args = ({"INFY": 1500, "TCS": 3500}, 10000, 5000)
+    result = portfolio(*args)
+    assert result == portfolio(*args)
+    assert result["sectors"] == {"Technology": 0.5}
+    assert result["stress"]["Equities down 10%"] == -0.05
+    assert result["bootstrap"]["p05"] < result["bootstrap"]["p95"]
+    assert -1 <= result["correlations"][0]["value"] <= 1
