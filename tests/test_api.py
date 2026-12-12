@@ -661,3 +661,20 @@ def test_resend_rejection_preserves_public_response_and_discards_failed_token(ap
             from sqlalchemy import select
 
             assert db.scalars(select(PasswordReset)).first() is None
+
+
+def test_transactional_email_has_an_escaped_html_and_plain_text_link():
+    link = "https://app.example.com/verify-email#token=example"
+    html, plain = mail.render_message("Welcome, <Tester>", "Complete verification", (link, "Verify email"), None)
+    assert "Welcome, &lt;Tester&gt;" in html
+    assert html.count(f'href="{link}"') == 2
+    assert "If the button doesn’t work" in html and link in plain
+
+
+def test_resend_test_sender_is_limited_to_loopback(monkeypatch):
+    monkeypatch.setenv("QUANTENGINE_RESEND_API_KEY", "re_fixture_only")
+    monkeypatch.setenv("QUANTENGINE_RESEND_FROM", "QuantEngine AI <onboarding@resend.dev>")
+    monkeypatch.setenv("QUANTENGINE_PUBLIC_ORIGIN", "https://app.example.com")
+    assert mail.configuration() is None
+    monkeypatch.setenv("QUANTENGINE_PUBLIC_ORIGIN", "http://127.0.0.1:3000")
+    assert mail.configuration() is not None
