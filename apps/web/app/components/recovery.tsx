@@ -16,7 +16,6 @@ export function Recovery({ reset }: { reset: boolean }) {
     enabled: !reset,
   });
   const [token, setToken] = useState<string | null>(null);
-  const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
   const [visible, setVisible] = useState(false);
@@ -42,7 +41,7 @@ export function Recovery({ reset }: { reset: boolean }) {
     return () => window.removeEventListener("hashchange", readLink);
   }, [reset]);
 
-  async function submit(event: FormEvent) {
+  async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError("");
     setMessage("");
@@ -60,7 +59,8 @@ export function Recovery({ reset }: { reset: boolean }) {
         setConfirm("");
         setToken("");
       } else {
-        const result = await api<{ message: string }>("/auth/password/request", "POST", { email: email.trim() });
+        const email = String(new FormData(event.currentTarget).get("email") ?? "").trim();
+        const result = await api<{ message: string }>("/auth/password/request", "POST", { email });
         setMessage(result.message);
       }
     } catch (failure) {
@@ -95,7 +95,7 @@ export function Recovery({ reset }: { reset: boolean }) {
         <p className="small muted" aria-live="polite">{passwordStrength(password)}</p>
         <label>Confirm new password<input required autoCapitalize="none" autoCorrect="off" spellCheck={false} type={visible ? "text" : "password"} autoComplete="new-password" minLength={12}
           maxLength={128} value={confirm} onChange={event => setConfirm(event.target.value)} /></label>
-      </> : <label>Email address<input type="email" inputMode="email" autoCapitalize="none" autoCorrect="off" spellCheck={false} autoComplete="email" required disabled={busy || !configuration.data?.password_reset} value={email} onChange={event => setEmail(event.target.value)} /></label>}
+      </> : <label>Email address<input name="email" type="email" inputMode="email" autoCapitalize="none" autoCorrect="off" spellCheck={false} autoComplete="email" required disabled={busy || !configuration.data?.password_reset} /></label>}
       <button disabled={busy || (!reset && !configuration.data?.password_reset)} aria-busy={busy} className="button primary">
         {busy ? reset ? "Updating password…" : "Requesting link…" : reset ? "Update password" : "Send reset link"}
       </button>
