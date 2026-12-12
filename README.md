@@ -18,7 +18,7 @@ First-time registration leads to experience selection. Sign-in returns to the re
 
 ### Public demo data and evidence
 
-Prices, paper fills and guest backtests use the labeled simulation dataset. The guest Market page compares daily returns, shows technical indicators and explains a practice-only buy, sell or hold rule. Model evaluation presents held-out metrics, including average calibrated confidence, withholds new forecast probabilities, and separates simulated evidence from real-market validation. The Live Market tab includes official RBI releases when available and links to the official Sensex page when no licensed quote is available. User-provided historical prices and licensed broker feeds stay outside the public demo.
+Prices, paper fills and guest backtests use the labeled simulation dataset. The guest Market page compares daily returns, shows technical indicators and explains a practice-only buy, sell or hold rule. Model evaluation presents held-out metrics, including average calibrated confidence, withholds new forecast probabilities, and separates simulated evidence from real-market validation. The Live Market tab includes official RBI releases with a dated archive when the feed is unavailable and links to the official Sensex page when no licensed quote is available. User-provided historical prices and licensed broker feeds stay outside the public demo.
 
 ## Run natively
 

@@ -108,7 +108,7 @@ def upcoming_events(items, research_symbols, today):
     return sorted(events, key=lambda item: item["date"])[:40]
 
 
-RBI_RSS = "https://rbi.org.in/pressreleases_rss.xml"
+RBI_RSS = "https://www.rbi.org.in/pressreleases_rss.xml"
 
 
 def parse_rbi_releases(content, now):

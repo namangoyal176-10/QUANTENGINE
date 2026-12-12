@@ -23,7 +23,7 @@ export type LiveMarket = {
   authorized: boolean; observed_through: string | null; coverage: number; membership_lists: string[];
   benchmarks: { symbol: string; name: string; quote: MarketQuote | null }[];
   gainers: MarketQuote[]; losers: MarketQuote[]; sectors: { name: string; change: number; count: number }[];
-  news: News[]; news_refreshed?: number; news_failed: boolean; snapshot_failed: boolean;
+  news: News[]; news_refreshed?: number; news_archived?: boolean; news_failed: boolean; snapshot_failed: boolean;
   universe: string; catalogue_counts: Record<string, number>;
   breadth: { advancing: number; declining: number; unchanged: number };
   active: MarketQuote[]; heatmap: MarketQuote[]; watchlist: { symbol: string; quote: MarketQuote | null }[];
@@ -91,6 +91,7 @@ function NewsPanel({ data }: { data: LiveMarket }) {
   return <section className="panel inset top-gap"><h2>Market news</h2>
     {data.news_refreshed && <p className="muted small">Checked {indiaDate(new Date(data.news_refreshed * 1000).toISOString())}</p>}
     {data.news_failed && <p className="muted">News refresh failed. Visit the <a className="text-link" href="https://www.rbi.org.in/Scripts/FS_PressRelease.aspx">RBI press releases</a> for official announcements.</p>}
+    {data.news_archived && <p className="muted small">Archived RBI releases. Publication dates are shown with each item.</p>}
     {data.news.length > 0 && <div className="choice-row top-gap">
       <label>Search news<input type="search" value={text} onChange={event => { setText(event.target.value); setLimit(8); }} /></label>
       <label>News category<select value={category} onChange={event => { setCategory(event.target.value); setLimit(8); }}>

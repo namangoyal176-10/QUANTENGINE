@@ -1,8 +1,10 @@
 """Shared market dashboard for both workspace modes."""
 
+import json
 from collections import defaultdict
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache
+from pathlib import Path
 from statistics import mean
 from xml.etree import ElementTree
 
@@ -22,10 +24,21 @@ router = APIRouter(prefix="/live-market", tags=["live market"])
 
 @lru_cache(maxsize=2)
 def public_news(_interval):
+    failed = False
     try:
-        return {"items": rbi_releases(), "saved_at": int(datetime.now(UTC).timestamp())}
+        if articles := rbi_releases():
+            return {"items": articles, "saved_at": int(datetime.now(UTC).timestamp())}
     except (httpx.HTTPError, ElementTree.ParseError, ValueError):
-        return {"refresh_failed": True}
+        failed = True
+    snapshot = json.loads(Path(__file__).with_name("rbi_demo_snapshot.json").read_text())
+    return {
+        "items": [
+            {**item, "source": "RBI press releases", "publisher": "Reserve Bank of India", "category": "RBI"}
+            for item in snapshot
+        ],
+        "archived": True,
+        "refresh_failed": failed,
+    }
 
 
 def scorecard(engine, owner):
@@ -223,7 +236,7 @@ def dashboard(request: Request, mode: Mode = "synthetic"):
     recent_news = [
         article
         for article in news.get("items", [])
-        if datetime.fromisoformat(article["as_of"]) >= now - timedelta(days=7)
+        if news.get("archived") or datetime.fromisoformat(article["as_of"]) >= now - timedelta(days=7)
     ]
     return {
         "mode": mode,
@@ -256,6 +269,7 @@ def dashboard(request: Request, mode: Mode = "synthetic"):
         "watchlist": [{"symbol": symbol, "quote": quotes.get(symbol)} for symbol in account.watchlist],
         "events": events.get("items", []),
         "news": recent_news,
+        "news_archived": bool(news.get("archived")),
         "news_failed": bool(news.get("refresh_failed")),
         "snapshot_failed": bool(overview)
         and (not overview.get("successful") or bool(overview.get("failed_batches"))),

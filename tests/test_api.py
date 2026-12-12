@@ -802,3 +802,17 @@ def test_rbi_press_links_use_https_and_ignore_non_rbi_links():
     assert len(articles) == 1
     assert articles[0]["url"] == "https://www.rbi.org.in/release"
     assert articles[0]["publisher"] == "Reserve Bank of India"
+
+
+def test_public_news_uses_dated_archive_on_provider_failure(monkeypatch):
+    from quantengine import live_dashboard
+
+    def unavailable():
+        raise httpx.ConnectError("RBI test fixture unavailable")
+
+    monkeypatch.setattr(live_dashboard, "rbi_releases", unavailable)
+    result = live_dashboard.public_news(-1)
+    assert result["archived"] and result["refresh_failed"]
+    assert "saved_at" not in result
+    assert result["items"]
+    assert all(row["url"].startswith("https://www.rbi.org.in/") and row["as_of"] for row in result["items"])

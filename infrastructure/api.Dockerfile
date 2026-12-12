@@ -1,5 +1,7 @@
 FROM python:3.14-slim
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=/app:/app/apps/api
+# Avoid native math thread oversubscription on small API containers.
+ENV OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 BLIS_NUM_THREADS=1
 WORKDIR /app
 COPY apps/api/requirements.txt /app/requirements.txt
 RUN apt-get update && apt-get install -y --no-install-recommends libgomp1 \
