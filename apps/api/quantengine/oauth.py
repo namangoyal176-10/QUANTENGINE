@@ -37,6 +37,8 @@ email_type = TypeAdapter(EmailStr)
 
 
 def oauth_config(provider):
+    if mail.restricted_demo():
+        return None
     prefix = f"QUANTENGINE_{provider.upper()}"
     client_id = os.getenv(f"{prefix}_CLIENT_ID", "").strip()
     secret = os.getenv(f"{prefix}_CLIENT_SECRET", "").strip()

@@ -117,6 +117,14 @@ def issue_session(db, response, account, max_age, persistent):
     response.headers["Cache-Control"] = "no-store"
 
 
+def eligible_account(account):
+    return (
+        account is not None
+        and not account.demo
+        and (not mail.restricted_demo() or account.profile.get("restricted_demo_access") is True)
+    )
+
+
 def current(db, request, *, write=False):
     token = request.cookies.get(cookie_name)
     if not token or len(token) > 64:
@@ -125,7 +133,7 @@ def current(db, request, *, write=False):
     if login is None or login.expires <= timestamp():
         raise HTTPException(401, "Session expired. Sign in again.")
     account = find_account(db, login.account_id, write=write)
-    if account is None or account.demo or account.profile.get("email_verification_required"):
+    if not eligible_account(account) or account.profile.get("email_verification_required"):
         raise HTTPException(401, "Sign in with a registered and verified account")
     return account
 
@@ -164,6 +172,8 @@ def replace_session(db, request, response, account, remember=False):
 
 @router.post("/register", status_code=201)
 def register(data: Registration, request: Request, response: Response, background: BackgroundTasks):
+    if mail.restricted_demo():
+        raise HTTPException(403, "Registration is closed for the restricted demo")
     rate_limit(request, "register", 30)
     validate_password(data.password, data.email)
     mailbox = mail.configuration()
@@ -197,7 +207,7 @@ def login(data: Credentials, request: Request, response: Response):
             hasher.verify(account.password if account and account.password else dummy_hash, data.password)
         except VerificationError as exc:
             raise HTTPException(401, "Invalid email or password") from exc
-        if account is None or account.demo or account.password is None:
+        if not eligible_account(account) or account.password is None:
             raise HTTPException(401, "Invalid email or password")
         if account.profile.get("email_verification_required"):
             raise HTTPException(403, "Verify your email before signing in")
@@ -275,6 +285,7 @@ def integrations():
         "email_verification": email_available,
         "password_reset": email_available,
         "two_factor": False,
+        "restricted_demo": mail.restricted_demo(),
     }
 
 
@@ -319,6 +330,8 @@ def request_recovery(data: RecoveryEmail, request: Request, background: Backgrou
 
 @router.post("/password/reset", status_code=204)
 def reset_password(data: RecoveryPassword, request: Request, response: Response, background: BackgroundTasks):
+    if mail.restricted_demo():
+        raise HTTPException(403, "Password recovery is unavailable for the restricted demo")
     rate_limit(request, "reset", 10)
     hashed = digest(data.token)
     with transaction(request.app.state.engine, write=True) as db:
@@ -360,6 +373,8 @@ def resend_verification(data: RecoveryEmail, request: Request, background: Backg
 
 @router.post("/verification/confirm", status_code=204)
 def verify_email(data: VerificationToken, request: Request, background: BackgroundTasks):
+    if mail.restricted_demo():
+        raise HTTPException(403, "Email verification is unavailable for the restricted demo")
     rate_limit(request, "verification-confirm", 15)
     with transaction(request.app.state.engine, write=True) as db:
         hashed = digest(data.token)

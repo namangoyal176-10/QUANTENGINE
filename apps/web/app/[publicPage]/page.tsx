@@ -34,8 +34,10 @@ export default async function Page({ params, searchParams }: {
       redirect(session.profile.onboarding_required && destination ? `${home}?${new URLSearchParams({ next: destination })}`
         : session.profile.onboarding_required ? home : destination ?? home);
     }
+    const options = await authOptions();
+    if (publicPage === "register" && options.restricted_demo) redirect(authPath("login", destination, workspaceMode(query.mode)));
     return <AuthForm signup={publicPage === "register"} mode={workspaceMode(query.mode)} destination={destination}
-      options={await authOptions()} oauthError={typeof query.oauth_error === "string" ? query.oauth_error : undefined} />;
+      options={options} oauthError={typeof query.oauth_error === "string" ? query.oauth_error : undefined} />;
   }
   if (publicPage === "methodology") return <Methodology signedIn={Boolean(await readSession())} />;
   if (publicPage === "verify-email") return <VerifyEmail />;

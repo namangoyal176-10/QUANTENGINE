@@ -713,3 +713,38 @@ def test_gateway_rejects_direct_and_cross_origin_auth_requests(tmp_path, monkeyp
         assert browser.post("/auth/logout", headers=headers).status_code == 204
         assert browser.get("/auth/me", headers=headers).status_code == 401
     db.dispose()
+
+
+def test_restricted_demo_requires_operator_provisioned_account(app, monkeypatch):
+    monkeypatch.setenv("QUANTENGINE_RESTRICTED_DEMO", "1")
+    monkeypatch.setenv("QUANTENGINE_SECURE_COOKIE", "1")
+    with transaction(app.state.engine, write=True) as db:
+        for name in ("private", "restricted"):
+            account = auth.new_account(f"{name}@example.com", name, auth.hasher.hash(PASSWORD))
+            if name == "restricted":
+                account.profile = {**account.profile, "restricted_demo_access": True}
+            db.add(account)
+    with TestClient(app, base_url="https://example.com", headers=HEADERS) as browser:
+        options = browser.get("/auth/integrations").json()
+        assert options["restricted_demo"] is True
+        assert not any(options[key] for key in ("google", "github", "email_verification", "password_reset"))
+        credentials = {"email": "private@example.com", "password": PASSWORD}
+        assert browser.post("/auth/login", json=credentials).status_code == 401
+        assert (
+            browser.post(
+                "/auth/register", json={**credentials, "name": "Private", "accepted_terms": True}
+            ).status_code
+            == 403
+        )
+        assert browser.post("/auth/password/request", json={"email": credentials["email"]}).status_code == 503
+        assert (
+            browser.post("/auth/password/reset", json={"token": "a" * 43, "password": PASSWORD}).status_code == 403
+        )
+        assert browser.post("/auth/verification/confirm", json={"token": "a" * 43}).status_code == 403
+        assert browser.get("/paper").status_code == 401
+        login = browser.post("/auth/login", json={**credentials, "email": "restricted@example.com"})
+        assert login.status_code == 200
+        assert all(flag in login.headers["set-cookie"].lower() for flag in ("secure", "httponly", "samesite=lax"))
+        assert browser.get("/paper").status_code == 200
+        assert browser.post("/auth/logout").status_code == 204
+        assert browser.get("/paper").status_code == 401

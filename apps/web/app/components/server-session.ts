@@ -32,9 +32,9 @@ export async function authOptions() {
   try {
     const { origin, secret } = backendSettings();
     const response = await fetch(`${origin}/auth/integrations`, { headers: backendHeaders(new Headers(), secret), redirect: "error", cache: "no-store", signal: AbortSignal.timeout(4000) });
-    if (response.ok) return await response.json() as { google: boolean; github: boolean; email_verification: boolean };
+    if (response.ok) return await response.json() as { google: boolean; github: boolean; email_verification: boolean; restricted_demo: boolean };
   } catch {
     // Password sign-in stays available while options are unavailable.
   }
-  return { google: false, github: false, email_verification: false };
+  return { google: false, github: false, email_verification: false, restricted_demo: false };
 }

@@ -20,7 +20,13 @@ class Mailbox:
     origin: str
 
 
+def restricted_demo():
+    return os.getenv("QUANTENGINE_RESTRICTED_DEMO") == "1"
+
+
 def configuration():
+    if restricted_demo():
+        return None
     key = os.getenv("QUANTENGINE_RESEND_API_KEY", "").strip()
     sender = os.getenv("QUANTENGINE_RESEND_FROM", "").strip()
     origin = os.getenv("QUANTENGINE_PUBLIC_ORIGIN", "").strip().rstrip("/")

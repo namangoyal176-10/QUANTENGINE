@@ -24,7 +24,7 @@ const oauthMessages: Record<string, string> = {
 
 export function AuthForm({ signup, mode, destination, options, oauthError }: {
   signup: boolean; mode?: WorkspaceMode; destination?: string;
-  options: { google: boolean; github: boolean; email_verification: boolean }; oauthError?: string;
+  options: { google: boolean; github: boolean; email_verification: boolean; restricted_demo: boolean }; oauthError?: string;
 }) {
   const [visible, setVisible] = useState(false);
   const [message, setMessage] = useState("");
@@ -45,7 +45,7 @@ export function AuthForm({ signup, mode, destination, options, oauthError }: {
   return <main className="auth-wrap auth-entry"><Brand /><section className="panel auth-card">
     <div className="auth-lock" aria-hidden="true"><LockKeyhole size={19} /></div>
     <h1>{signup ? "Create your workspace" : "Sign in"}</h1>
-    <p className="muted">{signup ? "Start with ₹1,00,000 in virtual capital and choose how you want to research." : "Welcome back. Sign in to your QuantEngine workspace."}</p>
+    <p className="muted">{options.restricted_demo ? "Restricted demo. Sign in with an account provided by the operator." : signup ? "Start with ₹1,00,000 in virtual capital and choose how you want to research." : "Welcome back. Sign in to your QuantEngine workspace."}</p>
     <form className="stack" noValidate onSubmit={handleSubmit(async values => {
       setMessage("");
       try {
@@ -77,7 +77,7 @@ export function AuthForm({ signup, mode, destination, options, oauthError }: {
         {errors.accepted && <p role="alert" className="error">{errors.accepted.message}</p>}
         {options.email_verification && <p className="small muted">You’ll receive an email to verify your address.</p>}
       </> : <div className="row"><label className="checkbox"><input type="checkbox" {...register("remember")} /> Remember me</label>
-        <Link className="text-link" href="/forgot-password">Forgot password</Link></div>}
+        {!options.restricted_demo && <Link className="text-link" href="/forgot-password">Forgot password</Link>}</div>}
       <button className="button primary" aria-busy={isSubmitting} disabled={isSubmitting}>
         {isSubmitting ? signup ? "Creating account…" : "Signing in…" : signup ? "Create account" : "Sign in"}
       </button>
@@ -89,6 +89,6 @@ export function AuthForm({ signup, mode, destination, options, oauthError }: {
       return signup && !accepted ? <button key={provider} className="button secondary" disabled>{label}</button> :
         <a key={provider} className="button secondary" href={`/api/auth/oauth/${provider}/start${signup ? "?accepted_terms=true" : ""}`}>{label}</a>;
     })}</div>}
-    <Link className="text-link auth-alternate" href={alternate}>{signup ? "Already registered? Sign in" : "Create an account"}</Link>
+    {!options.restricted_demo && <Link className="text-link auth-alternate" href={alternate}>{signup ? "Already registered? Sign in" : "Create an account"}</Link>}
   </section></main>;
 }

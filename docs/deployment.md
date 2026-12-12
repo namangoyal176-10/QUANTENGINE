@@ -51,3 +51,9 @@ Configure authorized Upstox credentials on the API and the worker, using the sam
 - Check the research, prediction and paper-trading pages. Confirm the optional market worker is alive and licensed market data stays restricted to the configured owner. Check model response times against your Vercel Function duration and backend capacity. [Vercel Function duration](https://vercel.com/docs/functions/configuring-functions/duration)
 
 Local development still supports loopback URLs. These links work on the same device that runs the app. For phones, use the deployed HTTPS site or a trusted HTTPS development origin that the phone can reach. Use the same origin in the browser and in Resend-generated links. Keep the local `.env` out of Git and avoid opening the local API directly to the public internet.
+
+### Restricted demo while email is unavailable
+
+Set `QUANTENGINE_RESTRICTED_DEMO=1` on the API to disable public registration, social sign-in, password recovery and email verification. The API still requires PostgreSQL, a shared gateway secret, secure cookies and the canonical HTTPS frontend origin. Only operator-provisioned accounts with `restricted_demo_access: true` in their server-side profile can sign in. Use a dedicated demo database and keep its credentials private.
+
+Once the Resend sender is verified, configure the full production email settings and remove `QUANTENGINE_RESTRICTED_DEMO` to reopen registration and email workflows.
