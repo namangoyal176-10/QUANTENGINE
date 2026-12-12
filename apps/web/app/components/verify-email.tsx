@@ -39,7 +39,7 @@ export function VerifyEmail() {
   return <main className="auth-wrap"><Brand /><section className="panel auth-card">
     <h1>Verify your email</h1><p className="muted">Open the confirmation link from your email to activate your account, or request a new link below.</p>
     <form className="stack" onSubmit={submit}>
-      {!token && <label>Email<input type="email" autoComplete="email" required value={email} onChange={event => setEmail(event.target.value)} /></label>}
+      {!token && <label>Email<input type="email" inputMode="email" autoCapitalize="none" autoCorrect="off" spellCheck={false} autoComplete="email" required value={email} onChange={event => setEmail(event.target.value)} /></label>}
       <button className="button primary" disabled={busy}>{busy ? "Working…" : token ? "Verify email" : "Resend verification link"}</button>
       {error && <p role="alert" className="error">{error}</p>}
       {message && <p role="status" className="positive">{message}</p>}

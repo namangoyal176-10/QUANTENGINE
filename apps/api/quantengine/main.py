@@ -1,13 +1,16 @@
 """QuantEngine ASGI application."""
 
 import os
+from hmac import compare_digest
+from ipaddress import ip_address
+from urllib.parse import urlsplit
 
 from fastapi import Depends, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
-from quantengine import auth, forecasts, live_dashboard, market_workspace, oauth, paper, research, workspace
+from quantengine import auth, forecasts, live_dashboard, mail, market_workspace, oauth, paper, research, workspace
 from quantengine.db import engine
 
 
@@ -19,6 +22,24 @@ def create_app(database=engine):
         for origin in os.getenv("QUANTENGINE_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000").split(",")
     }
 
+    proxy_secret = os.getenv("QUANTENGINE_PROXY_SECRET", "").strip()
+    if os.getenv("QUANTENGINE_DEPLOYMENT") == "production":
+        mailbox = mail.configuration()
+        origin = mailbox.origin if mailbox else ""
+        url = urlsplit(origin)
+        if (
+            database.dialect.name != "postgresql"
+            or os.getenv("QUANTENGINE_SECURE_COOKIE") != "1"
+            or len(proxy_secret) < 32
+            or url.scheme != "https"
+            or url.hostname in ("localhost", "127.0.0.1", "::1")
+            or origin not in origins
+            or any(urlsplit(value).scheme != "https" for value in origins)
+        ):
+            raise RuntimeError(
+                "Production requires PostgreSQL, a gateway secret, secure cookies and HTTPS email settings"
+            )
+
     @app.exception_handler(RequestValidationError)
     async def validation_error(_request: Request, error: RequestValidationError):
         fields = [{"loc": item["loc"], "type": item["type"], "msg": item["msg"]} for item in error.errors()]
@@ -26,6 +47,16 @@ def create_app(database=engine):
 
     @app.middleware("http")
     async def secure_requests(request: Request, call_next):
+        if proxy_secret and request.url.path != "/health":
+            supplied = request.headers.get("x-quantengine-proxy", "")
+            if not compare_digest(supplied.encode(), proxy_secret.encode()):
+                return JSONResponse({"detail": "Request must use the QuantEngine gateway"}, status_code=403)
+            forwarded = request.headers.get("x-quantengine-client-ip")
+            if forwarded:
+                try:
+                    request.state.trusted_client_ip = str(ip_address(forwarded))
+                except ValueError:
+                    pass
         if request.method in {"POST", "PUT", "DELETE", "PATCH"}:
             origin = request.headers.get("origin")
             if request.headers.get("x-quantengine-request") != "1" or (origin and origin not in origins):

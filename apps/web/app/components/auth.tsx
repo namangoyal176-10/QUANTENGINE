@@ -12,7 +12,7 @@ import { passwordStrength } from "./password-strength";
 import { authPath, dashboardPath, workspaceMode, type WorkspaceMode } from "./navigation";
 
 const fields = z.object({
-  email: z.email("Enter a valid email address"), password: z.string().min(1, "Enter your password").max(128),
+  email: z.string().trim().pipe(z.email("Enter a valid email address")), password: z.string().min(1, "Enter your password").max(128),
   remember: z.boolean(), name: z.string().max(60), confirm: z.string().max(128), accepted: z.boolean(),
 });
 const oauthMessages: Record<string, string> = {
@@ -61,16 +61,16 @@ export function AuthForm({ signup, mode, destination, options, oauthError }: {
     })}>
       {signup && <><label>Full name<input autoComplete="name" required maxLength={60} {...register("name")} /></label>
         {errors.name && <p role="alert" className="error">{errors.name.message}</p>}</>}
-      <label>Email address<input autoComplete="email" type="email" required {...register("email")} /></label>
+      <label>Email address<input autoComplete="email" type="email" inputMode="email" autoCapitalize="none" autoCorrect="off" spellCheck={false} required {...register("email")} /></label>
       {errors.email && <p role="alert" className="error">{errors.email.message}</p>}
       <label>Password<span className="password"><input aria-label="Password" required autoComplete={signup ? "new-password" : "current-password"}
-        type={visible ? "text" : "password"} {...register("password")} />
-        <button type="button" className="icon-button" onClick={() => setVisible(value => !value)} aria-label={visible ? "Hide password" : "Show password"}>
+        autoCapitalize="none" autoCorrect="off" spellCheck={false} type={visible ? "text" : "password"} {...register("password")} />
+        <button type="button" className="icon-button" onClick={() => setVisible(value => !value)} aria-pressed={visible} aria-label={visible ? "Hide password" : "Show password"}>
           {visible ? <EyeOff size={17} /> : <Eye size={17} />}</button></span></label>
       {errors.password && <p role="alert" className="error">{errors.password.message}</p>}
       {signup ? <>
         <p className="small muted" aria-live="polite">{passwordStrength(password)}</p>
-        <label>Confirm password<input required autoComplete="new-password" type={visible ? "text" : "password"} {...register("confirm")} /></label>
+        <label>Confirm password<input required autoComplete="new-password" autoCapitalize="none" autoCorrect="off" spellCheck={false} type={visible ? "text" : "password"} {...register("confirm")} /></label>
         {errors.confirm && <p role="alert" className="error">{errors.confirm.message}</p>}
         <div className="choice-row"><label className="checkbox"><input type="checkbox" {...register("accepted")} />I accept the terms and privacy policy</label>
           <Link className="text-link small" href="/terms" target="_blank">Terms</Link><Link className="text-link small" href="/privacy" target="_blank">Privacy</Link></div>

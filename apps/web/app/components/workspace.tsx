@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowRight, BookOpen, Check, Pause, Play, SkipForward, Wallet as WalletIcon } from "lucide-react";
 import Link from "next/link";
+import { passwordStrength } from "./password-strength";
 import { endBrowserSession } from "./session-boundary";
 import { api, inr, type Candle, type Fill, type PaperOrder, type Profile, type Session, type Wallet } from "./api";
 import { MarketChart } from "./chart";
@@ -264,6 +265,7 @@ function PasswordSettings({ enabled }: { enabled: boolean }) {
   const [confirm, setConfirm] = useState("");
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
+  const [visible, setVisible] = useState(false);
   const [busy, setBusy] = useState(false);
   async function change(event: FormEvent) {
     event.preventDefault(); setError(""); setMessage("");
@@ -276,12 +278,13 @@ function PasswordSettings({ enabled }: { enabled: boolean }) {
     } catch (failure) { setError((failure as Error).message); }
     finally { setBusy(false); }
   }
-  return <section id="change-password" className="panel inset top-gap"><h2>Change password</h2>
+  return <section id="change-password" className="panel inset top-gap auth-password-settings"><h2>Change password</h2>
     {enabled ? <form className="stack" onSubmit={change}>
-      <label>Current password<input required type="password" autoComplete="current-password" value={current} onChange={event => setCurrent(event.target.value)} /></label>
-      <label>New password<input required minLength={12} type="password" autoComplete="new-password" value={password} onChange={event => setPassword(event.target.value)} /></label>
-      <label>Confirm new password<input required minLength={12} type="password" autoComplete="new-password" value={confirm} onChange={event => setConfirm(event.target.value)} /></label>
-      <div><button className="button secondary" disabled={busy}>{busy ? "Updating…" : "Update password"}</button></div>
+      <label>Current password<input required type={visible ? "text" : "password"} autoCapitalize="none" autoCorrect="off" spellCheck={false} maxLength={128} autoComplete="current-password" value={current} onChange={event => setCurrent(event.target.value)} /></label>
+      <label>New password<input required minLength={12} type={visible ? "text" : "password"} autoCapitalize="none" autoCorrect="off" spellCheck={false} maxLength={128} autoComplete="new-password" value={password} onChange={event => setPassword(event.target.value)} /></label>
+      <label>Confirm new password<input required minLength={12} type={visible ? "text" : "password"} autoCapitalize="none" autoCorrect="off" spellCheck={false} maxLength={128} autoComplete="new-password" value={confirm} onChange={event => setConfirm(event.target.value)} /></label>
+      <p className="muted small" aria-live="polite">{passwordStrength(password)}</p>
+      <div className="choice-row"><button type="button" className="button quiet" aria-pressed={visible} onClick={() => setVisible(value => !value)}>{visible ? "Hide passwords" : "Show passwords"}</button><button type="submit" className="button secondary" aria-busy={busy} disabled={busy}>{busy ? "Updating…" : "Update password"}</button></div>
       {message && <p role="status" className="positive">{message}</p>}
       {error && <p role="alert" className="error">{error}</p>}
     </form> : <p className="muted">This workspace uses social sign-in. You can set a password through <Link href="/forgot-password">email recovery</Link> where configured.</p>}

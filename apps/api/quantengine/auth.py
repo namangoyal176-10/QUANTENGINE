@@ -72,7 +72,11 @@ def timestamp():
 
 
 def rate_limit(request, bucket, cap, *, seconds=900, identity=None):
-    address = identity or (request.client.host if request.client else "unknown")
+    address = (
+        identity
+        or getattr(request.state, "trusted_client_ip", None)
+        or (request.client.host if request.client else "unknown")
+    )
     now = timestamp()
     with limits_lock:
         key = (bucket, address)

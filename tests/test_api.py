@@ -678,3 +678,38 @@ def test_resend_test_sender_is_limited_to_loopback(monkeypatch):
     assert mail.configuration() is None
     monkeypatch.setenv("QUANTENGINE_PUBLIC_ORIGIN", "http://127.0.0.1:3000")
     assert mail.configuration() is not None
+
+
+def test_gateway_rejects_direct_and_cross_origin_auth_requests(tmp_path, monkeypatch):
+    secret = "fixture-gateway-secret-with-at-least-32-characters"
+    origin = "https://terminal.example.com"
+    monkeypatch.setenv("QUANTENGINE_PROXY_SECRET", secret)
+    monkeypatch.setenv("QUANTENGINE_ORIGINS", origin)
+    monkeypatch.setenv("QUANTENGINE_SECURE_COOKIE", "1")
+    db = make_engine(f"sqlite:///{tmp_path / 'gateway.db'}")
+    Base.metadata.create_all(db)
+    payload = {
+        "email": "gateway@example.com",
+        "password": "Auth-fixture-password-42!",
+        "name": "Gateway",
+        "accepted_terms": True,
+    }
+    with TestClient(create_app(db), base_url=origin) as browser:
+        headers = {"X-QuantEngine-Request": "1", "Origin": origin}
+        assert browser.post("/auth/register", json=payload, headers=headers).status_code == 403
+        headers["X-QuantEngine-Proxy"] = secret
+        assert (
+            browser.post(
+                "/auth/register", json=payload, headers={**headers, "Origin": "https://other.example.com"}
+            ).status_code
+            == 403
+        )
+        result = browser.post("/auth/register", json=payload, headers=headers)
+        assert result.status_code == 201
+        cookie = result.headers["set-cookie"].lower()
+        assert all(attribute in cookie for attribute in ("secure", "httponly", "samesite=lax", "path=/"))
+        assert "domain=" not in cookie
+        assert browser.get("/auth/me", headers=headers).status_code == 200
+        assert browser.post("/auth/logout", headers=headers).status_code == 204
+        assert browser.get("/auth/me", headers=headers).status_code == 401
+    db.dispose()

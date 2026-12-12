@@ -10,6 +10,9 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
 ROOT = Path(__file__).resolve().parents[3]
 DATABASE_URL = os.getenv("QUANTENGINE_DATABASE_URL", f"sqlite:///{ROOT / 'quantengine.db'}")
 
+if DATABASE_URL.startswith(("postgres://", "postgresql://")):
+    DATABASE_URL = "postgresql+psycopg://" + DATABASE_URL.split("://", 1)[1]
+
 
 class Base(DeclarativeBase):
     pass

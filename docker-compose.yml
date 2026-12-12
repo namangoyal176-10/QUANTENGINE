@@ -58,6 +58,8 @@ services:
     build:
       context: .
       dockerfile: infrastructure/web.Dockerfile
+    environment:
+      QUANTENGINE_API_URL: http://api:8001
     depends_on:
       api:
         condition: service_healthy

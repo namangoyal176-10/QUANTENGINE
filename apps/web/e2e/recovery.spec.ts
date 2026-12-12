@@ -94,6 +94,23 @@ test("Resend-backed verification, recovery, session revocation and sign-in", asy
     const currentWallet = await (await page.request.get("/api/paper")).json();
     expect(currentWallet.cash).toBe(originalWallet.cash);
     expect(currentWallet.holdings).toEqual(originalWallet.holdings);
+    await page.goto("/terminal/settings#change-password");
+    const change = page.locator("#change-password");
+    await expect(change.getByRole("heading", { name: "Change password" })).toBeVisible();
+    const thirdPassword = "Mobile-change-password-621!";
+    await change.getByLabel("Current password", { exact: true }).fill(newPassword);
+    await change.getByLabel("New password", { exact: true }).fill(thirdPassword);
+    await change.getByLabel("Confirm new password", { exact: true }).fill(thirdPassword);
+    await change.getByRole("button", { name: "Show passwords", exact: true }).click();
+    await expect(change.getByLabel("New password", { exact: true })).toHaveAttribute("type", "text");
+    await change.getByRole("button", { name: "Update password", exact: true }).click();
+    await expect(change.getByText("Password updated. Other sessions were signed out.")).toBeVisible();
+    await page.reload();
+    await expect(change.getByRole("heading", { name: "Change password" })).toBeVisible();
+    expect((await page.request.get("/api/paper")).status()).toBe(200);
+    const hasHorizontalOverflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
+    expect(hasHorizontalOverflow).toBe(false);
+
   } finally {
     await other.close();
   }

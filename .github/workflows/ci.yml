@@ -44,11 +44,13 @@ jobs:
       - run: npm test
       - run: npm run build
       - run: npm audit --omit=dev --audit-level=high
-      - run: npx playwright install --with-deps chromium
+      - run: npx playwright install --with-deps chromium webkit
       - run: python -m pip install -r apps/api/requirements.txt
         working-directory: .
       - name: Run browser journeys
         working-directory: .
+        env:
+          QUANTENGINE_PROXY_SECRET: browser-fixture-gateway-key-not-a-real-secret
         run: |
           alembic upgrade head
           PYTHONPATH=.:apps/api uvicorn quantengine.main:app --host 127.0.0.1 --port 8001 > api-ci.log 2>&1 &
@@ -78,6 +80,7 @@ jobs:
           done
           curl -fs http://127.0.0.1:3000/api/health
           npm --prefix apps/web run e2e -- recovery.spec.ts --grep 'Resend-backed'
+          QE_MOBILE_AUTH=1 npm --prefix apps/web run e2e -- recovery.spec.ts --grep 'Resend-backed'
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -3,13 +3,14 @@ import { redirect } from "next/navigation";
 import type { Session } from "./api";
 import { authPath, dashboardPath, workspaceMode } from "./navigation";
 
-const backend = process.env.QUANTENGINE_API_URL ?? "http://127.0.0.1:8001";
+import { backendHeaders, backendSettings } from "./backend";
 
 export async function readSession(): Promise<Session | null> {
   const cookie = (await cookies()).get("qe_session")?.value;
   if (!cookie || !/^[A-Za-z0-9_-]{43}$/.test(cookie)) return null;
-  const response = await fetch(`${backend}/auth/me`, {
-    headers: { Cookie: `qe_session=${cookie}` }, cache: "no-store", signal: AbortSignal.timeout(5000),
+  const { origin, secret } = backendSettings();
+  const response = await fetch(`${origin}/auth/me`, {
+    headers: backendHeaders(new Headers({ Cookie: `qe_session=${cookie}` }), secret), redirect: "error", cache: "no-store", signal: AbortSignal.timeout(5000),
   });
   if (response.status === 401) return null;
   if (!response.ok) throw new Error("Unable to verify the workspace session");
@@ -29,7 +30,8 @@ export async function requireSession(destination: string, onboarding = false) {
 
 export async function authOptions() {
   try {
-    const response = await fetch(`${backend}/auth/integrations`, { cache: "no-store", signal: AbortSignal.timeout(4000) });
+    const { origin, secret } = backendSettings();
+    const response = await fetch(`${origin}/auth/integrations`, { headers: backendHeaders(new Headers(), secret), redirect: "error", cache: "no-store", signal: AbortSignal.timeout(4000) });
     if (response.ok) return await response.json() as { google: boolean; github: boolean; email_verification: boolean };
   } catch {
     // Password sign-in stays available while options are unavailable.

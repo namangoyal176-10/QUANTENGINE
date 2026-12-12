@@ -46,6 +46,10 @@ Use the [Upstox Analytics Token](https://upstox.com/developer/api-documentation/
 
 The adapter reads completed daily candles, timestamped quote snapshots, recent headlines and available key ratios. Provider quote snapshots can be delayed or stale. Candles always show their last completed session. The public Upstox NSE instrument master was used to verify the supported symbols. Search for `TATAMOTORS` redirects the symbol lookup to `TMPV`; `TMCV` is also available as a distinct instrument. See [NSE's symbol change notice](https://nsearchives.nseindia.com/corporate/vinodn_16102025185058_CML70875.pdf).
 
+### Deploy on Vercel
+
+Use Vercel for Next.js and a separate always-on container host for FastAPI, PostgreSQL and the optional private market worker. The browser uses same-origin `/api/*` routes. Follow the Vercel and Render setup, environment-variable and acceptance checklist. [Deployment guide](docs/deployment.md)
+
 ### Authentication and email delivery
 
 For password recovery, email verification, welcome emails and password-change notifications, configure Resend on the backend.

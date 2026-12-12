@@ -382,3 +382,14 @@ button.index-card-link:hover { background: var(--panel-alt); }
 .market-heatmap .negative { background: #39232c; }
 .news-results { display: grid; gap: .8rem; margin-top: .7rem; }
 .news-results li { padding: .75rem 0; border-bottom: 1px solid var(--border); }
+
+.auth-card .password button { top: 50%; transform: translateY(-50%); }
+.auth-password-settings { scroll-margin-top: 76px; }
+@media (max-width: 650px) {
+  .auth-wrap { min-height: 100svh; padding: max(1rem, env(safe-area-inset-top)) 1rem max(1.5rem, env(safe-area-inset-bottom)); align-content: start; }
+  .auth-card { min-width: 0; padding: clamp(1rem, 5vw, 1.5rem); }
+  .auth-card input:not([type=checkbox]), .auth-password-settings input { font-size: 16px; min-height: 44px; }
+  .auth-card .password input { padding-right: 52px; }
+  .auth-card .password button, .auth-card .button, .auth-password-settings .button { min-height: 44px; }
+  .auth-card .password button { width: 44px; }
+}

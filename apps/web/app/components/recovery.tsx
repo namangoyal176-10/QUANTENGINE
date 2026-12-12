@@ -87,15 +87,15 @@ export function Recovery({ reset }: { reset: boolean }) {
     </div>}
     {((!reset && !message) || canReset) && <form className="stack" onSubmit={submit}>
       {reset ? <>
-        <label>New password<span className="password"><input required aria-label="New password" type={visible ? "text" : "password"}
+        <label>New password<span className="password"><input required aria-label="New password" autoCapitalize="none" autoCorrect="off" spellCheck={false} type={visible ? "text" : "password"}
           autoComplete="new-password" minLength={12} maxLength={128} value={password} onChange={event => setPassword(event.target.value)} />
-          <button type="button" className="icon-button" onClick={() => setVisible(value => !value)} aria-label={visible ? "Hide password" : "Show password"}>
+          <button type="button" className="icon-button" onClick={() => setVisible(value => !value)} aria-pressed={visible} aria-label={visible ? "Hide password" : "Show password"}>
             {visible ? <EyeOff size={17} /> : <Eye size={17} />}
           </button></span></label>
         <p className="small muted" aria-live="polite">{passwordStrength(password)}</p>
-        <label>Confirm new password<input required type={visible ? "text" : "password"} autoComplete="new-password" minLength={12}
+        <label>Confirm new password<input required autoCapitalize="none" autoCorrect="off" spellCheck={false} type={visible ? "text" : "password"} autoComplete="new-password" minLength={12}
           maxLength={128} value={confirm} onChange={event => setConfirm(event.target.value)} /></label>
-      </> : <label>Email address<input type="email" autoComplete="email" required value={email} onChange={event => setEmail(event.target.value)} /></label>}
+      </> : <label>Email address<input type="email" inputMode="email" autoCapitalize="none" autoCorrect="off" spellCheck={false} autoComplete="email" required value={email} onChange={event => setEmail(event.target.value)} /></label>}
       <button disabled={busy || (!reset && !configuration.data?.password_reset)} aria-busy={busy} className="button primary">
         {busy ? reset ? "Updating password…" : "Requesting link…" : reset ? "Update password" : "Send reset link"}
       </button>
