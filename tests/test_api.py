@@ -400,7 +400,7 @@ def test_mode_is_persisted_without_replacing_identity_wallet_or_progress(app):
         assert client.get("/paper").json() == wallet
 
 
-def test_guest_access_is_disabled_even_with_an_old_demo_session(app):
+def test_legacy_demo_session_does_not_grant_access(app):
     from quantengine.db import Account, LoginSession, transaction
 
     token = "a" * 43
@@ -409,7 +409,6 @@ def test_guest_access_is_disabled_even_with_an_old_demo_session(app):
         db.flush()
         db.add(LoginSession(token=auth.digest(token), account_id="legacy-demo", expires=auth.timestamp() + 1000))
     with TestClient(app, headers={**HEADERS, "Cookie": f"qe_session={token}"}) as client:
-        assert client.post("/auth/demo").status_code == 410
         assert client.get("/auth/me").status_code == 401
         for endpoint in (
             "/stocks/INFY",
@@ -748,3 +747,58 @@ def test_restricted_demo_requires_operator_provisioned_account(app, monkeypatch)
         assert browser.get("/paper").status_code == 200
         assert browser.post("/auth/logout").status_code == 204
         assert browser.get("/paper").status_code == 401
+
+
+def test_guest_demo_isolates_orders_and_expires(app):
+    from quantengine.db import Account, LoginSession
+
+    with TestClient(app, headers=HEADERS) as a, TestClient(app, headers=HEADERS) as b:
+        guest = a.post("/auth/demo")
+        assert guest.status_code == 201
+        assert guest.json()["demo"] is True and guest.json()["email"] is None
+        assert guest.json()["admin"] is False
+        assert "Max-Age=7200" in guest.headers["set-cookie"]
+        a_id = guest.json()["workspace_id"]
+        assert a.post("/auth/demo").json()["workspace_id"] == a_id
+        assert b.post("/auth/demo").json()["workspace_id"] != a_id
+        order = {"symbol": "INFY", "shares": 1, "side": "buy", "key": str(uuid4())}
+        assert a.post("/paper/orders", json=order).status_code == 200
+        assert a.get("/paper").json()["holdings"][0]["symbol"] == "INFY"
+        assert b.get("/paper").json()["holdings"] == []
+        assert a.get("/stocks/INFY?mode=historical").status_code == 403
+        assert a.get("/stocks/INFY?mode=upstox").status_code in (403, 503)
+        assert a.post("/market-data/catalogue/refresh").status_code == 403
+        assert a.put("/market-data/preference", json={"source": "historical"}).status_code == 403
+        stock = a.get("/stocks/INFY").json()
+        assert stock["practice_signal"]["direction"] in ("Buy", "Sell", "Hold")
+        assert stock["data"]["kind"] == "synthetic"
+        assert a.put("/auth/mode", json={"mode": "professional"}).json()["profile"]["mode"] == "professional"
+        token = b.cookies.get("qe_session")
+        with transaction(app.state.engine, write=True) as db:
+            session = db.get(LoginSession, auth.digest(token))
+            b_id = session.account_id
+            session.expires = auth.timestamp() - 1
+        assert b.get("/auth/me").status_code == 401
+        assert b.post("/auth/demo").status_code == 201
+        with transaction(app.state.engine) as db:
+            assert db.get(Account, b_id) is None
+        assert a.post("/auth/logout").status_code == 204
+        with transaction(app.state.engine) as db:
+            assert db.get(Account, a_id) is None
+
+
+def test_rbi_press_links_use_https_and_ignore_non_rbi_links():
+    from datetime import UTC, datetime
+
+    from quantengine.market_overview import parse_rbi_releases
+
+    feed = b"""<rss><channel>
+    <item><title>Policy update</title><link>http://www.rbi.org.in/release</link>
+    <pubDate>Fri, 11 Dec 2026 19:10:00</pubDate></item>
+    <item><title>Untrusted link</title><link>https://www.rbi.org.in@example.com/release</link>
+    <pubDate>Fri, 11 Dec 2026 19:10:00</pubDate></item>
+    </channel></rss>"""
+    articles = parse_rbi_releases(feed, datetime(2026, 12, 12, 1, tzinfo=UTC))
+    assert len(articles) == 1
+    assert articles[0]["url"] == "https://www.rbi.org.in/release"
+    assert articles[0]["publisher"] == "Reserve Bank of India"

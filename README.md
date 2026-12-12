@@ -2,19 +2,23 @@
 
 **Understand the market before you enter it.** QuantEngine AI is an education and research terminal for NSE cash equities. It combines source-aware market charts, auditable trade planning, chronological strategy research, and a long-only paper ledger.
 
-[Repository](https://github.com/namangoyal176-10/QUANTENGINE) · [Methodology](docs/methodology.md) · [Deployment preparation](docs/deployment.md) · [Verification and known gaps](PROJECT_STATUS.md)
+[Open the live demo](https://quantengine-sable.vercel.app/) · [Repository](https://github.com/namangoyal176-10/QUANTENGINE) · [Methodology](docs/methodology.md) · [Deployment preparation](docs/deployment.md) · [Verification and known gaps](PROJECT_STATUS.md)
 
-![QuantEngine AI landing with the synthetic Nifty 50 chart](docs/images/landing.png)
+![QuantEngine AI Platform overview with the simulated Nifty 50 chart](docs/images/landing.png)
 
 ## Explore
 
-1. Sign in or register, then choose Beginner or Professional mode. Every new workspace starts with ₹1,00,000 in virtual cash and labeled synthetic quotes. The original landing page is available as the signed-in **Platform overview**.
+1. Open the public landing page and select **Explore Live Demo**. The app opens an isolated workspace with ₹1,00,000 in virtual cash and labeled simulated prices. Switch between **Beginner Mode** and **Professional Mode** without creating an account.
 2. Search for an instrument, inspect candles or try **Analyze before trading**. The planner opens with a worked example. Enable hypothetical probabilities to calculate its illustrative expectancy.
 3. Open **Strategy lab** for identical-assumption comparisons on development and holdout data. **Model evaluation** shows validation metrics while withholding predictive probabilities.
 4. Complete an Academy quiz, book a paper fill, reconcile the journal, or try replay and the synthetic order book.
 5. For a synthetic long research report, choose **Practice this strategy**, recalculate the editable plan, then explicitly confirm the order in the paper ticket. The research report and paper order stay separate.
 
 First-time registration leads to experience selection. Sign-in returns to the requested feature or the saved dashboard. The [login](http://localhost:3000/login), [registration](http://localhost:3000/register), [paper wallet](http://localhost:3000/terminal/paper), [strategy analysis](http://localhost:3000/terminal/strategies) and [pre-trade report](http://localhost:3000/terminal/pretrade) are direct routes.
+
+### Public demo data and evidence
+
+Prices, paper fills and guest backtests use the labeled simulation dataset. The guest Market page compares daily returns, shows technical indicators and explains a practice-only buy, sell or hold rule. Model evaluation presents held-out metrics, including average calibrated confidence, withholds new forecast probabilities, and separates simulated evidence from real-market validation. The Live Market tab includes official RBI releases when available and links to the official Sensex page when no licensed quote is available. User-provided historical prices and licensed broker feeds stay outside the public demo.
 
 ## Run natively
 
@@ -76,11 +80,11 @@ The browser test suite runs a separate, test-only Resend HTTP fixture and follow
 
 Google and GitHub are optional. Create a Google Web OAuth client or a GitHub OAuth App and register the exact callback path for your frontend origin. For local use this is `http://localhost:3000/api/auth/oauth/google/callback` or `http://localhost:3000/api/auth/oauth/github/callback`. Set `QUANTENGINE_PUBLIC_ORIGIN` and the corresponding `QUANTENGINE_GOOGLE_CLIENT_ID` and `QUANTENGINE_GOOGLE_CLIENT_SECRET`, or `QUANTENGINE_GITHUB_CLIENT_ID` and `QUANTENGINE_GITHUB_CLIENT_SECRET`, on the backend. Hosted OAuth requires HTTPS and `QUANTENGINE_SECURE_COOKIE=1`. Password accounts continue signing in with email unless they were originally created with a provider. Social sign-up requires acceptance of the terms and a verified provider email. [Google OAuth configuration](https://developers.google.com/identity/protocols/oauth2/web-server) · [GitHub OAuth configuration](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps)
 
-Application pages and research APIs require an active registered session. Passwords use Argon2, sessions use revocable HttpOnly cookies, and authenticated data responses disable caching. Select **Remember me** for a persistent 30-day cookie. Regular sessions expire after one day. Legal pages and authentication pages are public. Choose **Profile menu → Change password** to update a password and revoke other sessions. Strategy Lab saves presets to the current workspace.
+Research pages and APIs require an active guest or registered session. Guests have two-hour cookies and an isolated portfolio; exiting erases the guest workspace. Expired guest workspaces are cleaned up when new ones are created. Guest accounts cannot read private CSVs or Upstox, refresh the shared catalogue, or start private forward evaluations. Hosted signup and recovery stay paused while the Resend sender is unverified. Passwords use Argon2, sessions use revocable HttpOnly cookies, and authenticated data responses disable caching. Select **Remember me** for a persistent 30-day cookie. Regular sessions expire after one day. Legal pages and authentication pages are public. Choose **Profile menu → Change password** to update a password and revoke other sessions. Strategy Lab saves presets to the current workspace.
 
 ### Prediction model runtime
 
-The **AI Predictions** page runs the selected logistic regression or XGBoost model and saves historical evaluations. On macOS, XGBoost needs an ARM-compatible OpenMP library. Install Homebrew's `libomp` or set `QUANTENGINE_OPENMP_DIR` to an existing compatible library directory before startup. The local verification used the OpenMP library installed with Anaconda. For financial data, choose authorized historical CSV or private Upstox data when permitted. Synthetic tests exercise the pipeline only. Release of probabilities also requires independent prospective review.
+The **AI Predictions** page runs Logistic Regression, XGBoost or LightGBM and saves historical evaluations. On macOS, XGBoost needs an ARM-compatible OpenMP library. Install Homebrew's `libomp` or set `QUANTENGINE_OPENMP_DIR` to an existing compatible library directory before startup. The local verification used the OpenMP library installed with Anaconda. For financial data, choose authorized historical CSV or private Upstox data when permitted. Synthetic tests exercise the pipeline only. Release of probabilities also requires independent prospective review.
 
 ### Conditional paper orders
 

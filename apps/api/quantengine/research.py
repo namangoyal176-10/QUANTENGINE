@@ -195,6 +195,17 @@ def provider_call(getter, symbol, feed):
     return getter(symbol) if KEYS.get(symbol) == key else getter(symbol, key)
 
 
+def practice_signal(stats):
+    short, long, rsi = (stats.get(key) for key in ("ema12", "ema26", "rsi14"))
+    if short is None or long is None or rsi is None:
+        return {"direction": "Hold", "reason": "There are too few observations for the EMA and RSI rule."}
+    if short > long and rsi > 50:
+        return {"direction": "Buy", "reason": "The 12-day EMA is above the 26-day EMA and RSI is above 50."}
+    if short < long and rsi < 50:
+        return {"direction": "Sell", "reason": "The 12-day EMA is below the 26-day EMA and RSI is below 50."}
+    return {"direction": "Hold", "reason": "The EMA trend and RSI momentum do not agree on a direction."}
+
+
 def market_stock(symbol, feed, limit, period="daily"):
     symbol = market_data.canonical(symbol)
     rows, source = feed.fetch(symbol)
@@ -236,6 +247,7 @@ def market_stock(symbol, feed, limit, period="daily"):
         "returns": returns,
         "chart_period": period,
         "technical": stats,
+        "practice_signal": practice_signal(stats) if feed.mode == "synthetic" else None,
         "fundamentals": None,
         "news": None,
         "sentiment": None,

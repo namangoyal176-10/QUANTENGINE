@@ -78,6 +78,8 @@ class Feed:
         self.db_engine = request.app.state.engine
         self.account = account_for(request) if mode != "synthetic" else None
         self.mode = mode
+        if mode == "historical" and self.account and self.account.demo:
+            raise HTTPException(403, "Private historical files are unavailable in guest workspaces")
         if mode == "upstox" and not authorized_upstox(self.account):
             if not is_configured():
                 raise HTTPException(
@@ -263,7 +265,7 @@ def status(request: Request):
         "catalogue_count": master_count or len(market_data.INSTRUMENTS),
         "catalogue_synced_at": master_at,
         "upstox": can_use_upstox,
-        "server_csv_files": len(legacy_symbols()),
+        "server_csv_files": len(legacy_symbols()) if not account.demo else 0,
         "csv_enabled": not account.demo,
         "imports": [
             {
@@ -402,7 +404,7 @@ def search(
                     )
                 )
             }
-    legacy = legacy_symbols()
+    legacy = legacy_symbols() if account and not account.demo else set()
     for item in data:
         item["coverage"] = {
             "demo": item["symbol"] in market_data.INSTRUMENTS,
@@ -439,6 +441,8 @@ class SourcePreference(BaseModel):
 def source_preference(data: SourcePreference, request: Request):
     with transaction(request.app.state.engine, write=True) as db:
         account = current(db, request, write=True)
+        if account.demo and data.source != "synthetic":
+            raise HTTPException(403, "Guest workspaces use the simulation dataset")
         if data.source == "upstox" and not authorized_upstox(account):
             raise HTTPException(403, "Upstox is available only to the configured private owner")
         account.profile = {**account.profile, "research_source": data.source}

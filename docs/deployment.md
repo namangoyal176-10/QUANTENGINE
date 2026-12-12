@@ -54,6 +54,6 @@ Local development still supports loopback URLs. These links work on the same dev
 
 ### Restricted demo while email is unavailable
 
-Set `QUANTENGINE_RESTRICTED_DEMO=1` on the API to disable public registration, social sign-in, password recovery and email verification. The API still requires PostgreSQL, a shared gateway secret, secure cookies and the canonical HTTPS frontend origin. Only operator-provisioned accounts with `restricted_demo_access: true` in their server-side profile can sign in. Use a dedicated demo database and keep its credentials private.
+Set `QUANTENGINE_RESTRICTED_DEMO=1` on the API to disable public registration, social sign-in, password recovery and email verification. The API still requires PostgreSQL, a shared gateway secret, secure cookies and the canonical HTTPS frontend origin. Password sign-in is limited to operator-provisioned accounts with `restricted_demo_access: true` in their server-side profile. Visitors can start a separate two-hour guest workspace with simulated prices and no access to authorized data. Use a dedicated demo database and keep its credentials private.
 
 Once the Resend sender is verified, configure the full production email settings and remove `QUANTENGINE_RESTRICTED_DEMO` to reopen registration and email workflows.

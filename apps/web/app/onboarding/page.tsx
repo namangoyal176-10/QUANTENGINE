@@ -8,5 +8,5 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ n
   const session = await requireSession("/onboarding", true);
   if (!session.profile.onboarding_required) redirect(sessionHome(session));
   const { next } = await searchParams;
-  return <SessionBoundary><Onboarding name={session.profile.name ?? ""} destination={terminalDestination(next)} /></SessionBoundary>;
+  return <SessionBoundary workspaceId={session.workspace_id}><Onboarding name={session.profile.name ?? ""} destination={terminalDestination(next)} /></SessionBoundary>;
 }

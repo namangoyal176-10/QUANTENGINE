@@ -11,8 +11,8 @@ import type { Catalogue } from "./data-settings";
 type Universe = { instruments: Quote[]; unavailable: { symbol: string; reason: string }[]; kind: string };
 
 
-export function SymbolSelect({ symbol, setSymbol, tradable = false, mode = "synthetic" }: {
-  symbol: string; setSymbol: (value: string) => void; tradable?: boolean; mode?: string;
+export function SymbolSelect({ symbol, setSymbol, tradable = false, mode = "synthetic", label = "Instrument" }: {
+  symbol: string; setSymbol: (value: string) => void; tradable?: boolean; mode?: string; label?: string;
 }) {
   const [query, setQuery] = useState("");
   const effectiveQuery = useDeferredValue(query);
@@ -23,8 +23,8 @@ export function SymbolSelect({ symbol, setSymbol, tradable = false, mode = "synt
   const visibleSymbol = tradable && symbol === "NIFTY50" ? "RELIANCE" : symbol;
   return <div className="stack" style={{ gap: 6 }}>
     {!demoOnly && <label>Search company<input value={query} placeholder="Name, NSE or BSE symbol" onChange={event => setQuery(event.target.value)} /></label>}
-    <label>Instrument<select value={visibleSymbol} onChange={event => setSymbol(event.target.value)}>
-      {!list.some(item => item.symbol === visibleSymbol) && <option value={visibleSymbol}>{visibleSymbol}</option>}
+    <label>{label}<select value={visibleSymbol} onChange={event => setSymbol(event.target.value)}>
+      {!list.some(item => item.symbol === visibleSymbol) && <option value={visibleSymbol}>{visibleSymbol || "Choose an instrument"}</option>}
       {list.map(item => <option key={item.symbol} value={item.symbol}>{item.symbol} · {item.name}</option>)}</select></label>
     {instruments.error && <span className="error">{instruments.error.message}</span>}
     {query && instruments.data?.items.length === 0 && <span className="muted small">No matching instruments.</span>}
@@ -136,6 +136,7 @@ const indicatorNames = {
 
 export function Market({ symbol, setSymbol, mode, beginner, switchToDemo }: { symbol: string; setSymbol: (value: string) => void; mode: string; beginner: boolean; switchToDemo: () => void }) {
   const [limit, setLimit] = useState(120);
+  const [comparison, setComparison] = useState("");
   const [chartPeriod, setPeriod] = useState("daily");
   const period = mode !== "upstox" && ["15m", "1h"].includes(chartPeriod) ? "daily" : chartPeriod;
   const [error, setError] = useState("");
@@ -150,6 +151,8 @@ export function Market({ symbol, setSymbol, mode, beginner, switchToDemo }: { sy
     queryFn: () => api<{ actions: { name: string; date: string; ratio: string | null }[] | null;
       holidays: { date: string; description: string }[] | null; errors: string[] }>(`/market-data/events/${encodeURIComponent(symbol)}`) });
   const stock = result.data;
+  const compare = useQuery({ queryKey: ["compare-instrument", comparison, mode], enabled: Boolean(comparison && comparison !== symbol),
+    queryFn: () => api<Stock>(`/stocks/${encodeURIComponent(comparison)}?mode=${mode}&limit=20`) });
   async function toggleWatch() {
     setError("");
     try { client.setQueryData(["watchlist"], await api(`/watchlist/${symbol}`, "PUT", { watched: !watched })); }
@@ -182,8 +185,22 @@ export function Market({ symbol, setSymbol, mode, beginner, switchToDemo }: { sy
         const value = stock.technical[key];
         return <div key={key}><dt>{label}</dt><dd>{typeof value === "number" ? (["volatility", "relative_strength_20", "sector_relative_strength_20", "momentum_20"].includes(key) ? pct(value) : number(value)) : typeof value === "boolean" ? (value ? "Yes" : "No") : value ?? "—"}</dd></div>;
       })}</dl>
+      {stock.practice_signal && <div className="top-gap"><h3>Simulated rule signal · {stock.practice_signal.direction}</h3>
+        <p className="muted small">{stock.practice_signal.reason} This educational rule uses simulated prices.</p></div>}
       <h3>Historical close-to-close returns</h3><dl className="stats-list">{Object.entries(stock.returns ?? {}).map(([days, value]) => <div key={days}><dt>{days} sessions</dt><dd>{pct(value)}</dd></div>)}</dl>
       <p className="muted small">When the source provides fundamentals or news, open Pre-trade research to include the available evidence in the report.</p></section></div>}
+    {stock && <section className="panel inset top-gap stack"><h2>Compare instruments</h2>
+      <SymbolSelect symbol={comparison} setSymbol={setComparison} mode={mode} label="Comparison instrument" />
+      {comparison && <button type="button" className="button secondary" onClick={() => setComparison("")}>Clear comparison</button>}
+      {comparison === symbol && <p className="muted">Choose a different instrument to compare.</p>}
+      {comparison && comparison !== symbol && <Load pending={compare.isPending} error={compare.error} />}
+      {compare.data && comparison !== symbol && <><p className="small muted">Close-to-close returns over each instrument’s completed daily observations, before fees.</p>
+        <div className="table-scroll"><table><thead><tr><th>Instrument</th><th>Source date</th><th>5 sessions</th><th>20 sessions</th><th>60 sessions</th></tr></thead>
+          <tbody>{[stock, compare.data].map(item => <tr key={item.symbol}><th scope="row">{item.symbol}</th><td>{item.data.as_of}</td>
+            {[5, 20, 60].map(n => <td key={n}>{pct(item.returns?.[String(n)])}</td>)}</tr>)}</tbody></table></div>
+        {stock.data.as_of !== compare.data.data.as_of && <p className="small muted">The source dates differ. Relative returns may reflect different market sessions.</p>}
+      </>}
+    </section>}
   </>;
 }
 

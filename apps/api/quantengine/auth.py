@@ -13,7 +13,7 @@ from argon2 import PasswordHasher
 from argon2.exceptions import VerificationError
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Request, Response
 from pydantic import BaseModel, EmailStr, Field
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select, text
 from sqlalchemy.exc import IntegrityError
 
 from quantengine import mail
@@ -24,6 +24,7 @@ hasher = PasswordHasher()
 dummy_hash = hasher.hash(secrets.token_urlsafe(32))
 cookie_name = "qe_session"
 RESET_MINUTES = 15
+GUEST_SECONDS = 2 * 60 * 60
 limits = OrderedDict()
 limits_lock = Lock()
 
@@ -99,6 +100,7 @@ def public_profile(account):
         "admin": account.admin,
         "workspace_id": account.id,
         "password_enabled": account.password is not None,
+        "registration_open": not mail.restricted_demo(),
     }
 
 
@@ -133,7 +135,8 @@ def current(db, request, *, write=False):
     if login is None or login.expires <= timestamp():
         raise HTTPException(401, "Session expired. Sign in again.")
     account = find_account(db, login.account_id, write=write)
-    if not eligible_account(account) or account.profile.get("email_verification_required"):
+    guest = account is not None and account.demo and account.profile.get("guest_workspace") is True
+    if not guest and (not eligible_account(account) or account.profile.get("email_verification_required")):
         raise HTTPException(401, "Sign in with a registered and verified account")
     return account
 
@@ -163,10 +166,21 @@ def new_account(email, name, password=None, *, verification=False, mode=None):
     )
 
 
+def revoke_session(db, token):
+    session = db.get(LoginSession, digest(token))
+    if session is None:
+        return
+    account = db.get(Account, session.account_id)
+    if account is not None and account.demo and account.profile.get("guest_workspace") is True:
+        db.delete(account)
+    else:
+        db.delete(session)
+
+
 def replace_session(db, request, response, account, remember=False):
     previous = request.cookies.get(cookie_name)
     if previous and len(previous) <= 64:
-        db.execute(delete(LoginSession).where(LoginSession.token == digest(previous)))
+        revoke_session(db, previous)
     issue_session(db, response, account, 30 * 86400 if remember else 86400, remember)
 
 
@@ -217,9 +231,58 @@ def login(data: Credentials, request: Request, response: Response):
         return public_profile(account)
 
 
-@router.post("/demo", status_code=410)
-def demo():
-    raise HTTPException(410, "Guest access has ended. Create an account or sign in.")
+@router.post("/demo", status_code=201)
+def demo(request: Request, response: Response):
+    with transaction(request.app.state.engine) as db:
+        try:
+            active = current(db, request)
+        except HTTPException as exc:
+            if exc.status_code != 401:
+                raise
+        else:
+            return public_profile(active)
+    rate_limit(request, "guest-per-address", 8, seconds=3600)
+    rate_limit(request, "guest-all", 35, seconds=60, identity="all-visitors")
+    now = timestamp()
+    with transaction(request.app.state.engine, write=True) as db:
+        if request.app.state.engine.dialect.name == "postgresql":
+            # Serialize demo capacity checks across application processes.
+            db.execute(text("SELECT pg_advisory_xact_lock(20061130)"))
+        active_count = db.scalar(
+            select(func.count())
+            .select_from(LoginSession)
+            .join(Account, Account.id == LoginSession.account_id)
+            .where(
+                Account.demo.is_(True),
+                Account.profile["guest_workspace"].as_boolean().is_(True),
+                LoginSession.expires > now,
+            )
+        )
+        if active_count >= 300:
+            raise HTTPException(503, "The demo is at capacity. Please try again later.")
+        expired = (
+            select(Account.id)
+            .join(LoginSession, LoginSession.account_id == Account.id)
+            .where(
+                Account.demo.is_(True),
+                Account.profile["guest_workspace"].as_boolean().is_(True),
+                LoginSession.expires <= now,
+            )
+            .limit(50)
+        )
+        active_session = select(LoginSession.token).where(
+            LoginSession.account_id == Account.id, LoginSession.expires > now
+        )
+        db.execute(delete(Account).where(Account.id.in_(expired), ~active_session.exists()))
+        account = Account(
+            id=uuid4().hex,
+            demo=True,
+            profile={"name": "Guest", "mode": "beginner", "guest_workspace": True},
+        )
+        db.add(account)
+        db.flush()
+        issue_session(db, response, account, GUEST_SECONDS, persistent=True)
+        return public_profile(account)
 
 
 @router.get("/me")
@@ -255,7 +318,7 @@ def logout(request: Request, response: Response):
     token = request.cookies.get(cookie_name)
     if token and len(token) <= 64:
         with transaction(request.app.state.engine, write=True) as db:
-            db.execute(delete(LoginSession).where(LoginSession.token == digest(token)))
+            revoke_session(db, token)
     response.delete_cookie(cookie_name, path="/", secure=os.getenv("QUANTENGINE_SECURE_COOKIE") == "1")
 
 

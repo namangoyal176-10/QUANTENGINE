@@ -284,6 +284,7 @@ def evaluate(rows, horizon, dataset_version, kind, algorithm="logistic", benchma
     validation = {
         "samples": len(test),
         "direction": directional_metrics(test, guesses),
+        "mean_holdout_confidence": float(proba.max(axis=1).mean()),
         "baseline_accuracy": float(np.mean(test == prior.argmax(axis=1))),
         "market_regimes": regime_metrics,
         "drift": drift,

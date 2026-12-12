@@ -396,12 +396,12 @@ test("shared Live Market workspace keeps demos separate from private provider da
 
 test("mandatory auth, incorrect password, responsive registration and logout history", async ({ page }) => {
   await page.goto("/");
+  await page.getByRole("link", { name: "Sign in", exact: true }).click();
   await expect(page).toHaveURL(/\/login$/);
   await expect(page.getByRole("heading", { name: "Sign in", exact: true })).toBeVisible();
   await expect(page.getByText(/Continue with (Google|GitHub)/)).toHaveCount(0);
   await capture(page, "quantengine-login.png");
   expect((await page.request.get("/api/markets")).status()).toBe(401);
-  expect((await page.request.post("/api/auth/demo", { headers: { "X-Quantengine-Request": "1" } })).status()).toBe(410);
   await page.goto("/terminal/paper");
   await expect(page).toHaveURL(/\/login\?next=%2Fterminal%2Fpaper$/);
   await page.goto("/overview");
@@ -482,4 +482,43 @@ test("private market presentation refreshes quote status and filters authorized 
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
   await expect(page.getByRole("heading", { name: "Daily market outlook" })).toBeVisible();
+});
+
+
+test("guest demo opens, compares stocks, and keeps a separate virtual wallet", async ({ page, browser }) => {
+  await page.goto("/");
+  await expect(page.getByRole("heading", { name: "System architecture" })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await page.getByRole("button", { name: "Explore Live Demo" }).click();
+  await expect(page).toHaveURL(/\/terminal\/beginner$/);
+  await expect(page.getByText("Demo Mode", { exact: true })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  const guest = await (await page.request.get("/api/auth/me")).json();
+  expect(guest.demo).toBe(true);
+  expect(guest.email).toBeNull();
+
+  const headers = { "X-QuantEngine-Request": "1" };
+  const order = await page.request.post("/api/paper/orders", {
+    headers, data: { key: randomUUID(), symbol: "INFY", shares: 1, side: "buy" },
+  });
+  expect(order.ok()).toBe(true);
+  const isolated = await browser.newContext();
+  try {
+    expect((await isolated.request.get("/api/paper")).status()).toBe(401);
+    expect((await isolated.request.post("/api/auth/demo", { headers })).status()).toBe(201);
+    expect((await (await isolated.request.get("/api/paper")).json()).holdings).toEqual([]);
+  } finally {
+    await isolated.close();
+  }
+
+  await page.goto("/terminal/markets");
+  await page.getByLabel("Comparison instrument").selectOption("INFY");
+  await expect(page.getByRole("rowheader", { name: "INFY", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /Simulated rule signal/ })).toBeVisible();
+  await page.goto("/terminal/professional");
+  await expect(page.locator("[data-workspace-mode=professional]")).toBeVisible();
+  await page.getByRole("button", { name: "Exit demo and create account" }).click();
+  await expect(page).toHaveURL(/\/register$/);
+  await expect(page.getByRole("button", { name: "Explore Live Demo" })).toBeVisible();
+  expect((await page.request.get("/api/auth/me")).status()).toBe(401);
 });

@@ -2,8 +2,11 @@
 
 from collections import defaultdict
 from datetime import UTC, datetime, timedelta
+from functools import lru_cache
 from statistics import mean
+from xml.etree import ElementTree
 
+import httpx
 from fastapi import APIRouter, HTTPException, Request
 from sqlalchemy import func, select
 
@@ -11,9 +14,18 @@ from engines import live_market, market_data
 from engines.indicators import technical
 from quantengine import live_state
 from quantengine.db import MarketInstrument, ShadowForecast, transaction
+from quantengine.market_overview import rbi_releases
 from quantengine.market_workspace import Feed, Mode, account_for, authorized_upstox
 
 router = APIRouter(prefix="/live-market", tags=["live market"])
+
+
+@lru_cache(maxsize=2)
+def public_news(_interval):
+    try:
+        return {"items": rbi_releases(), "saved_at": int(datetime.now(UTC).timestamp())}
+    except (httpx.HTTPError, ElementTree.ParseError, ValueError):
+        return {"refresh_failed": True}
 
 
 def scorecard(engine, owner):
@@ -190,6 +202,8 @@ def dashboard(request: Request, mode: Mode = "synthetic"):
     elif mode != "upstox":
         quotes = observations(Feed(request, mode))
         data_status = "Demo Data" if mode == "synthetic" else "Historical Data"
+    if account.demo:
+        news = public_news(int(now.timestamp()) // 600)
     observation = max(
         (observation_date(row["as_of"]) for row in quotes.values() if row["classification"] != "Disconnected"),
         default=None,

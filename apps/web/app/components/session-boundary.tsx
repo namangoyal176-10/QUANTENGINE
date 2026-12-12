@@ -1,21 +1,30 @@
 "use client";
 
 import { useEffect, type ReactNode } from "react";
-import { api, ApiError } from "./api";
+import { api, ApiError, type Session } from "./api";
 
-export function SessionBoundary({ children }: { children: ReactNode }) {
+export function SessionBoundary({ children, workspaceId }: { children: ReactNode; workspaceId: string | null }) {
   useEffect(() => {
     const root = document.documentElement;
     const hide = () => root.classList.add("session-checking");
     const show = () => root.classList.remove("session-checking");
+    function requireSameWorkspace(session: Session) {
+      if (session.workspace_id !== workspaceId) {
+        hide();
+        window.location.replace("/login");
+        return false;
+      }
+      return true;
+    }
     function restore(event: PageTransitionEvent) {
       if (!event.persisted) return;
       hide();
-      void api("/auth/me").then(show).catch(() => window.location.replace("/login"));
+      void api<Session>("/auth/me").then(session => { if (requireSameWorkspace(session)) show(); })
+        .catch(() => window.location.replace("/login"));
     }
     function checkVisible() {
       if (document.visibilityState !== "visible") return;
-      void api("/auth/me").catch(error => {
+      void api<Session>("/auth/me").then(requireSameWorkspace).catch(error => {
         if (error instanceof ApiError && error.status === 401) {
           hide();
           window.location.replace("/login");
@@ -39,7 +48,7 @@ export function SessionBoundary({ children }: { children: ReactNode }) {
       window.removeEventListener("storage", logout);
       document.removeEventListener("visibilitychange", checkVisible);
     };
-  }, []);
+  }, [workspaceId]);
   return children;
 }
 
@@ -49,8 +58,8 @@ export function notifySessionEnded() {
   try { localStorage.setItem("qe_session_ended", String(Date.now())); } catch { /* Storage may be disabled. */ }
 }
 
-export function endBrowserSession() {
+export function endBrowserSession(destination = "/login") {
   notifySessionEnded();
   document.documentElement.classList.add("session-checking");
-  window.location.replace("/login");
+  window.location.replace(destination);
 }

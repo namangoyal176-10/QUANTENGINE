@@ -3,6 +3,7 @@ import { notFound, redirect } from "next/navigation";
 import { AuthForm } from "../components/auth";
 import { Methodology } from "../components/methodology";
 import { Recovery } from "../components/recovery";
+import { GuestDemo } from "../components/guest-demo";
 import { Brand } from "../components/brand";
 import { authPath, terminalDestination, workspaceMode } from "../components/navigation";
 import { authOptions, readSession, sessionHome } from "../components/server-session";
@@ -35,7 +36,12 @@ export default async function Page({ params, searchParams }: {
         : session.profile.onboarding_required ? home : destination ?? home);
     }
     const options = await authOptions();
-    if (publicPage === "register" && options.restricted_demo) redirect(authPath("login", destination, workspaceMode(query.mode)));
+    if (publicPage === "register" && options.restricted_demo) {
+      return <main className="auth-wrap auth-entry"><Brand /><section className="panel auth-card stack">
+        <h1>Registration is paused</h1><p className="muted">You can explore the demo without creating an account.</p>
+        <GuestDemo /><Link className="text-link" href={authPath("login", destination, workspaceMode(query.mode))}>Sign in with an existing account</Link>
+      </section></main>;
+    }
     return <AuthForm signup={publicPage === "register"} mode={workspaceMode(query.mode)} destination={destination}
       options={options} oauthError={typeof query.oauth_error === "string" ? query.oauth_error : undefined} />;
   }

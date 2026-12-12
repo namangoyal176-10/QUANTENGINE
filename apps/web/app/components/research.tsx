@@ -295,7 +295,7 @@ type PredictionResult = { status: string; reason: string; version: string; data:
     drift?: { threshold: number; flagged: string[] };
     permutation_importance?: Record<string, number>; holdout_policy?: { trades: number; net_return: number | null; cost_bps_per_side: number };
     samples: number; log_loss: number; baseline_log_loss: number; brier: number; baseline_brier: number;
-    holdout_start: string; passes_holdout_screen: boolean; walk_forward_log_loss: number[]; reliability: { class: string; count: number; confidence: number; frequency: number }[] } | null };
+    holdout_start: string; mean_holdout_confidence?: number; passes_holdout_screen: boolean; walk_forward_log_loss: number[]; reliability: { class: string; count: number; confidence: number; frequency: number }[] } | null };
 export function Prediction({ symbol, setSymbol, mode, beginner = false }: ResearchProps & { beginner?: boolean }) {
   const [horizon, setHorizon] = useState(5);
   const [algorithm, setAlgorithm] = useState("logistic");
@@ -339,6 +339,7 @@ export function Prediction({ symbol, setSymbol, mode, beginner = false }: Resear
           <p className="muted small">Holdout {result.validation.holdout_start} to {result.validation.holdout_end}. Rows are observed classes and columns are predicted classes.</p>
           <dl className="stats-list"><div><dt>Directional accuracy / prevalence baseline</dt><dd>{pct(result.validation.direction.accuracy)} / {pct(result.validation.baseline_accuracy)}</dd></div>
           <div><dt>Balanced accuracy</dt><dd>{pct(result.validation.direction.balanced_accuracy)}</dd></div>
+          <div><dt>Mean held-out confidence</dt><dd>{pct(result.validation.mean_holdout_confidence)}</dd></div>
           {result.validation.holdout_policy && <div><dt>Illustrative holdout policy after {result.validation.holdout_policy.cost_bps_per_side} bps per side</dt><dd>{pct(result.validation.holdout_policy.net_return)} · {result.validation.holdout_policy.trades} trades</dd></div>}</dl>
           <div className="table-scroll"><table><thead><tr><th>Observed</th><th>Bearish</th><th>Sideways</th><th>Bullish</th><th>Precision</th><th>Recall</th><th>F1</th></tr></thead>
           <tbody>{Object.entries(result.validation.direction.per_class).map(([label, metric]) => {
@@ -351,7 +352,9 @@ export function Prediction({ symbol, setSymbol, mode, beginner = false }: Resear
         </dl></details>}
         {result.validation.drift && <details><summary>Feature drift and importance</summary><p className="muted small">{result.validation.drift.flagged.join(", ") || "No observed index exceeded the drift threshold."}</p>
           <dl className="stats-list">{Object.entries(result.validation.permutation_importance ?? {}).sort((a,b) => b[1] - a[1]).map(([key, value]) => <div key={key}><dt>{key}</dt><dd>{number(value)} change in held-out log loss</dd></div>)}</dl></details>}
-        <details><summary>Calibration bins</summary><div className="table-scroll"><table><thead><tr><th>Class</th><th>Count</th><th>Mean probability</th><th>Observed frequency</th></tr></thead><tbody>{result.validation.reliability.map((bin, index) => <tr key={index}><td>{bin.class}</td><td>{bin.count}</td><td>{pct(bin.confidence)}</td><td>{pct(bin.frequency)}</td></tr>)}</tbody></table></div></details></>}
+        <details><summary>Calibration bins</summary>
+          <p className="muted small">Confidence is a model probability recalibrated on a separate chronological sample. Mean held-out confidence averages the top class probability for each held-out observation. The table compares each probability band with how often that outcome occurred. Synthetic results are practice evidence only.</p>
+          <div className="table-scroll"><table><thead><tr><th>Class</th><th>Count</th><th>Mean probability</th><th>Observed frequency</th></tr></thead><tbody>{result.validation.reliability.map((bin, index) => <tr key={index}><td>{bin.class}</td><td>{bin.count}</td><td>{pct(bin.confidence)}</td><td>{pct(bin.frequency)}</td></tr>)}</tbody></table></div></details></>}
     </section>}
     {mode !== "synthetic" && <section className="panel inset top-gap"><h2>Private forward evaluation</h2>
       <p className="muted">Recording requires fresh authorized data, a passing historical screen and no flagged feature drift. Outcomes are scored after the horizon closes.</p>

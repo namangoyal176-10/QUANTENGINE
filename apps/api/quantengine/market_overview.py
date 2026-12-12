@@ -125,8 +125,13 @@ def parse_rbi_releases(content, now):
             # The RBI feed publishes local India times without a zone in some records.
             if published.tzinfo is None:
                 published = published.replace(tzinfo=upstox.EXCHANGE_TZ)
-            if not title or parts.scheme != "https" or parts.hostname not in {"rbi.org.in", "www.rbi.org.in"}:
+            if (
+                not title
+                or parts.scheme not in ("https", "http")
+                or parts.netloc.lower() not in {"rbi.org.in", "www.rbi.org.in"}
+            ):
                 continue
+            url = parts._replace(scheme="https").geturl()
             if not now - timedelta(days=7) <= published <= now:
                 continue
             article = {

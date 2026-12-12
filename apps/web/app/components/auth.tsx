@@ -7,6 +7,7 @@ import { useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { api, type Session } from "./api";
+import { GuestDemo } from "./guest-demo";
 import { Brand } from "./brand";
 import { passwordStrength } from "./password-strength";
 import { authPath, dashboardPath, workspaceMode, type WorkspaceMode } from "./navigation";
@@ -90,5 +91,6 @@ export function AuthForm({ signup, mode, destination, options, oauthError }: {
         <a key={provider} className="button secondary" href={`/api/auth/oauth/${provider}/start${signup ? "?accepted_terms=true" : ""}`}>{label}</a>;
     })}</div>}
     {!options.restricted_demo && <Link className="text-link auth-alternate" href={alternate}>{signup ? "Already registered? Sign in" : "Create an account"}</Link>}
+    <div className="auth-demo"><p className="muted small">Explore an isolated workspace with virtual funds.</p><GuestDemo /></div>
   </section></main>;
 }

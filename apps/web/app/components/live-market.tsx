@@ -58,6 +58,8 @@ function Movers({ title, rows, openMarket }: { title: string; rows: MarketQuote[
 
 function IndexCard({ item, openMarket }: { item: LiveMarket["benchmarks"][number]; openMarket: (symbol: string) => void }) {
   const quote = item.quote;
+  const official = item.symbol === "SENSEX" ? "https://www.bseindia.com/sensex/code/16/"
+    : item.symbol === "NIFTY50" ? "https://www.niftyindices.com/indices/equity/broad-based-indices/nifty-50" : null;
   const points = quote?.sparkline ?? [];
   const values = points.map(point => point.value);
   const min = Math.min(...values);
@@ -75,6 +77,7 @@ function IndexCard({ item, openMarket }: { item: LiveMarket["benchmarks"][number
         <span>High {number(quote.high)}</span><span>Low {number(quote.low)}</span></span>
       <small className="muted">{quote.classification} · {indiaDate(quote.as_of)}</small><small className="muted">{quote.source}</small>
     </button> : <div className="index-card-link"><b>{item.name}</b><span className="muted small">Unavailable from this source</span></div>}
+    {official && <a className="text-link small index-official" href={official} target="_blank" rel="noreferrer">Official {item.name} page</a>}
   </article>;
 }
 
@@ -87,7 +90,7 @@ function NewsPanel({ data }: { data: LiveMarket }) {
     [item.title, item.summary, item.publisher, ...item.companies ?? [], ...item.sectors ?? []].join(" ").toLowerCase().includes(text.trim().toLowerCase()));
   return <section className="panel inset top-gap"><h2>Market news</h2>
     {data.news_refreshed && <p className="muted small">Checked {indiaDate(new Date(data.news_refreshed * 1000).toISOString())}</p>}
-    {data.news_failed && <p className="muted">News refresh failed. Any visible articles are from the last successful update.</p>}
+    {data.news_failed && <p className="muted">News refresh failed. Visit the <a className="text-link" href="https://www.rbi.org.in/Scripts/FS_PressRelease.aspx">RBI press releases</a> for official announcements.</p>}
     {data.news.length > 0 && <div className="choice-row top-gap">
       <label>Search news<input type="search" value={text} onChange={event => { setText(event.target.value); setLimit(8); }} /></label>
       <label>News category<select value={category} onChange={event => { setCategory(event.target.value); setLimit(8); }}>
@@ -107,15 +110,15 @@ function NewsPanel({ data }: { data: LiveMarket }) {
   </section>;
 }
 
-export function LiveDashboard({ mode, beginner, openMarket, switchToDemo, selectUpstox }: {
-  mode: string; beginner: boolean; openMarket: (symbol: string) => void; switchToDemo: () => void; selectUpstox: () => void;
+export function LiveDashboard({ mode, beginner, guest, openMarket, switchToDemo, selectUpstox }: {
+  mode: string; beginner: boolean; guest?: boolean; openMarket: (symbol: string) => void; switchToDemo: () => void; selectUpstox: () => void;
 }) {
   const query = useLiveMarket(mode);
   const data = query.data;
   const daily = data?.daily;
   return <>
-    <PageHeading title="Live Market" subtitle="See index levels, market movers, and research from the latest completed trading session."
-      action={<Link className="button secondary" href="/terminal/market-data">Market Data Settings</Link>} />
+    <PageHeading title="Live Market" subtitle={guest ? "Simulated prices for practice, alongside official RBI releases." : "See index levels, market movers, and research from the latest completed trading session."}
+      action={guest ? undefined : <Link className="button secondary" href="/terminal/market-data">Market Data Settings</Link>} />
     <Load pending={query.isPending} error={query.error} />
     {data && <>
       <section className="panel inset stack" aria-label="Market data status"><div className="choice-row">
