@@ -58,8 +58,8 @@ function Movers({ title, rows, openMarket }: { title: string; rows: MarketQuote[
 
 function IndexCard({ item, openMarket }: { item: LiveMarket["benchmarks"][number]; openMarket: (symbol: string) => void }) {
   const quote = item.quote;
-  const official = item.symbol === "SENSEX" ? "https://www.bseindia.com/sensex/code/16/"
-    : item.symbol === "NIFTY50" ? "https://www.niftyindices.com/indices/equity/broad-based-indices/nifty-50" : null;
+  const official = item.symbol === "SENSEX" ? "https://www.bseindices.com/indices-details/code/16"
+    : item.symbol === "NIFTY50" ? "https://www.niftyindices.com/indices/equity/broad-based-indices/nifty--50" : null;
   const points = quote?.sparkline ?? [];
   const values = points.map(point => point.value);
   const min = Math.min(...values);
