@@ -12,11 +12,12 @@ const features = [
 
 export function PublicLanding() {
   return <main>
+    <a className="skip-link" href="#project-intro">Skip to project introduction</a>
     <header className="public-header"><div className="public-nav"><Brand />
       <nav aria-label="Main"><a href="#features">Features</a><a href="#architecture">Architecture</a><Link href="/methodology">Methodology</Link></nav>
       <Link className="button secondary" href="/login">Sign in</Link>
     </div></header>
-    <section className="hero">
+    <section className="hero" id="project-intro" tabIndex={-1}>
       <div className="hero-copy"><div className="eyebrow"><Activity size={16} /> Indian equities research</div>
         <h1>Research a trade.<em>Then rehearse it.</em></h1>
         <p>QuantEngine brings market research, model validation, and virtual execution together in one workspace. Explore it in beginner or professional mode.</p>

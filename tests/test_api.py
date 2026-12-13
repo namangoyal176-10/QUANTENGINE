@@ -816,3 +816,13 @@ def test_public_news_uses_dated_archive_on_provider_failure(monkeypatch):
     assert "saved_at" not in result
     assert result["items"]
     assert all(row["url"].startswith("https://www.rbi.org.in/") and row["as_of"] for row in result["items"])
+
+
+def test_guest_rate_limit_has_a_retry_hint(app):
+    with TestClient(app, headers=HEADERS) as client:
+        for _ in range(8):
+            assert client.post("/auth/demo").status_code == 201
+            assert client.post("/auth/logout").status_code == 204
+        blocked = client.post("/auth/demo")
+        assert blocked.status_code == 429
+        assert 1 <= int(blocked.headers["retry-after"]) <= 3600

@@ -195,3 +195,23 @@ def test_forward_outcome_waits_for_maturity_and_detects_revised_anchor():
     result = outcome(rows, payload)
     assert result["date"] == rows[5].date
     assert 0 <= result["brier"] <= 2 and result["log_loss"] > 0
+
+
+def test_indicators_match_arithmetic_series_and_wilder_reference():
+    from math import sqrt
+
+    rows = tuple(
+        Candle((date(2024, 1, 1) + timedelta(days=i)).isoformat(), 80 + i, 81 + i, 79 + i, 80 + i, 100)
+        for i in range(42)
+    )
+    result = technical(rows, extended=True)
+    assert result["sma20"] == 111.5
+    assert result["ema12"] == pytest.approx(115.5)
+    assert result["ema26"] == pytest.approx(108.5)
+    assert result["macd_line"] == pytest.approx(7)
+    assert result["macd_signal"] == pytest.approx(7)
+    assert result["atr14"] == 2
+    assert result["bollinger_upper"] == pytest.approx(111.5 + 2 * sqrt(35))
+    assert result["bollinger_lower"] == pytest.approx(111.5 - 2 * sqrt(35))
+    alternating = [100 + index // 2 + 2 * (index % 2) for index in range(15)]
+    assert rsi(alternating) == pytest.approx(100 - 100 / 3)

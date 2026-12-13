@@ -95,6 +95,14 @@ export function Terminal({ page, lesson, initialSession }: { page: string; lesso
   const [mode, setMode] = useState("synthetic");
   const [preferencesReady, setPreferencesReady] = useState(false);
   const [palette, setPalette] = useState(false);
+  const paletteInput = useRef<HTMLInputElement>(null);
+  const searchTrigger = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!palette) return;
+    const trigger = searchTrigger.current;
+    paletteInput.current?.focus();
+    return () => { trigger?.focus(); };
+  }, [palette]);
   const [notice, setNotice] = useState(false);
   const liveAlerts = useLiveMarket(mode, notice && mode === "upstox");
   const [sidebar, setSidebar] = useState(false);
@@ -196,8 +204,9 @@ export function Terminal({ page, lesson, initialSession }: { page: string; lesso
       <div className="sidebar-foot"><Link href="/overview"><LayoutDashboard size={17} /><span>Platform overview</span></Link><Link href="/methodology"><CircleHelp size={17} /><span>Methodology</span></Link><button onClick={() => void logOut()}><LogOut size={17} /><span>{user.demo ? "Exit demo" : "Sign out"}</span></button>{logoutError && <p className="error" role="alert">{logoutError}</p>}</div>
     </aside>
     <div className="terminal" inert={palette}>
+      <a className="skip-link" href="#workspace-content">Skip to workspace content</a>
       <header className="terminal-top"><div className="breadcrumb"><button className="icon-button mobile-only" aria-label="Open menu" onClick={() => setSidebar(true)}><Menu size={20} /></button><span>Workspace</span><span>/</span><strong>{pageTitle}</strong></div>
-        <div className="top-actions"><WorkspaceModeSelect label="Workspace mode" value={selected} busy={modeBusy} update={updateWorkspaceMode} /><button className="search-control" aria-label="Search symbols" onClick={() => setPalette(true)}><Search size={16} /><span>Search symbols</span><kbd><Command size={11} /> K</kbd></button>
+        <div className="top-actions"><WorkspaceModeSelect label="Workspace mode" value={selected} busy={modeBusy} update={updateWorkspaceMode} /><button ref={searchTrigger} className="search-control" aria-label="Search symbols" onClick={() => setPalette(true)}><Search size={16} /><span>Search symbols</span><kbd><Command size={11} /> K</kbd></button>
         <button className="icon-button" aria-label="Notifications" aria-expanded={notice} onClick={() => setNotice(value => !value)}><Bell size={18} /></button>
         <details className="profile-menu"><summary className="avatar" aria-label="Profile menu">{name.slice(0, 2).toUpperCase()}</summary>
           <div className="panel profile-popover stack"><strong>{name}</strong><span className="muted small">{user.email}</span>
@@ -209,7 +218,7 @@ export function Terminal({ page, lesson, initialSession }: { page: string; lesso
           {logoutError && <p className="error" role="alert">{logoutError}</p>}</div></details></div>
       </header>
       {notice && <section className="panel notification"><div className="row"><h3>Notifications</h3><button className="icon-button" aria-label="Close notifications" onClick={() => setNotice(false)}><X size={17} /></button></div>{liveAlerts.data?.daily?.alerts.length ? <ul>{liveAlerts.data.daily.alerts.map(alert => <li key={alert.symbol}><strong>{alert.symbol}</strong> · {alert.message}</li>)}</ul> : <p className="muted">No completed-session research alerts. Paper fills appear in the trading journal.</p>}<Link href="/terminal/journal" className="text-link" onClick={() => setNotice(false)}>Open journal <ArrowRight size={14} /></Link></section>}
-      <main className="terminal-main">
+      <main className="terminal-main" id="workspace-content" tabIndex={-1}>
         {user.demo && <section className="panel inset row demo-banner" aria-label="Guest demo">
           <div><strong>Demo Mode</strong><p className="small muted">Simulated prices and virtual funds. This guest workspace expires after two hours.</p></div>
           {user.registration_open && <button type="button" className="button secondary" onClick={() => void logOut("/register")}>Exit demo and create account</button>}
@@ -240,8 +249,14 @@ export function Terminal({ page, lesson, initialSession }: { page: string; lesso
         <footer className="terminal-footer"><span>QuantEngine AI · Research and simulation</span><Link href="/risk">Risk disclosures <ArrowRight size={13} /></Link></footer>
       </main>
     </div>
-    {palette && <div className="modal-backdrop" onClick={() => setPalette(false)}><section className="panel palette" role="dialog" aria-modal="true" aria-label="Search symbols and pages" onClick={event => event.stopPropagation()}>
-      <div className="palette-search"><Search size={20} /><input autoFocus placeholder="Search symbols or pages…" value={search} onChange={event => setSearch(event.target.value)} onKeyDown={event => { if (event.key === "Enter" && instruments.data?.items[0]) openMarket(instruments.data.items[0].symbol); }} /><button className="icon-button" aria-label="Close search" onClick={() => setPalette(false)}><X size={19} /></button></div>
+    {palette && <div className="modal-backdrop" onClick={() => setPalette(false)}><section className="panel palette" role="dialog" aria-modal="true" aria-label="Search symbols and pages" onKeyDown={event => {
+      if (event.key !== "Tab") return;
+      const items = event.currentTarget.querySelectorAll<HTMLElement>("input, button:not(:disabled), a[href]");
+      const first = items[0], last = items[items.length - 1];
+      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
+      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
+    }} onClick={event => event.stopPropagation()}>
+      <div className="palette-search"><Search size={20} /><input ref={paletteInput} aria-label="Search symbols or pages" placeholder="Search symbols or pages…" value={search} onChange={event => setSearch(event.target.value)} onKeyDown={event => { if (event.key === "Enter" && instruments.data?.items[0]) openMarket(instruments.data.items[0].symbol); }} /><button className="icon-button" aria-label="Close search" onClick={() => setPalette(false)}><X size={19} /></button></div>
       <div className="palette-items"><p className="nav-label">Instruments</p>{instruments.data?.items.map(item => <button key={item.symbol} onClick={() => openMarket(item.symbol)}><span><strong>{item.symbol}</strong> <small>{item.name}</small></span><ArrowRight size={15} /></button>)}{instruments.data?.items.length === 0 && <p className="muted inset">No matching symbols.</p>}
       <p className="nav-label">Pages</p>{sections.filter(([,label]) => label.toLowerCase().includes(search.toLowerCase())).map(([url, label, Icon]) => <Link key={url} href={url === "overview" ? "/terminal" : `/terminal/${url}`} onClick={() => setPalette(false)}><span><Icon size={16} /> {label}</span><ArrowRight size={15} /></Link>)}</div>
     </section></div>}

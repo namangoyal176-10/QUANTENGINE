@@ -88,7 +88,11 @@ def rate_limit(request, bucket, cap, *, seconds=900, identity=None):
         while events and now - events[0] >= seconds:
             events.popleft()
         if len(events) >= cap:
-            raise HTTPException(429, "Too many attempts. Try again later.")
+            raise HTTPException(
+                429,
+                "Too many attempts. Try again later.",
+                headers={"Retry-After": str(max(1, events[0] + seconds - now))},
+            )
         events.append(now)
 
 

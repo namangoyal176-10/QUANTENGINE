@@ -1,7 +1,7 @@
 name: Verify QuantEngine
 on:
   push:
-    branches: [main]
+    branches: [main, codex/quantengine-qa]
   pull_request:
 
 permissions:
@@ -20,7 +20,14 @@ jobs:
       - run: python -m pip install -r apps/api/requirements-dev.txt
       - run: ruff check engines apps/api tests
       - run: ruff format --check engines apps/api tests
-      - run: pytest -q
+      - run: |
+          coverage run --branch --source=engines,quantengine -m pytest -q
+          coverage report
+          coverage json -o coverage.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: backend-coverage
+          path: coverage.json
       - run: alembic upgrade head
       - run: pip-audit -r apps/api/requirements.txt --progress-spinner off
   frontend:
@@ -44,7 +51,7 @@ jobs:
       - run: npm test
       - run: npm run build
       - run: npm audit --omit=dev --audit-level=high
-      - run: npx playwright install --with-deps chromium webkit
+      - run: npx playwright install --with-deps chromium webkit firefox
       - run: python -m pip install -r apps/api/requirements.txt
         working-directory: .
       - name: Run browser journeys
@@ -65,6 +72,7 @@ jobs:
           curl -fs http://127.0.0.1:3000/api/health
           QUANTENGINE_SCREENSHOTS="$RUNNER_TEMP/quantengine-screenshots" npm --prefix apps/web run e2e -- --grep-invert 'Resend-backed'
           QE_MOBILE_AUTH=1 npm --prefix apps/web run e2e -- terminal.spec.ts --grep "guest demo opens"
+          QE_FIREFOX=1 npm --prefix apps/web run e2e -- terminal.spec.ts --grep "guest demo opens"
           kill "$api_pid"
           wait "$api_pid" || true
           export QE_TEST_OUTBOX="$RUNNER_TEMP/quantengine-resend-fixture.jsonl"
@@ -82,6 +90,16 @@ jobs:
           curl -fs http://127.0.0.1:3000/api/health
           npm --prefix apps/web run e2e -- recovery.spec.ts --grep 'Resend-backed'
           QE_MOBILE_AUTH=1 npm --prefix apps/web run e2e -- recovery.spec.ts --grep 'Resend-backed'
+          for profile in mobile desktop; do
+            config=()
+            if [ "$profile" = desktop ]; then config=(--preset=desktop); fi
+            npm exec --yes --package=lighthouse@13.8.0 -- lighthouse http://127.0.0.1:3000/ "${config[@]}" --quiet --only-categories=performance,accessibility,best-practices,seo --chrome-flags="--headless --no-sandbox" --output=json --output-path="$RUNNER_TEMP/lighthouse-$profile.json"
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: lighthouse-reports
+          path: ${{ runner.temp }}/lighthouse-*.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
