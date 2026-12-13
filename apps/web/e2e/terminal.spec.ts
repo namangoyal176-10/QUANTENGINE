@@ -537,16 +537,26 @@ test("guest demo opens, compares stocks, and keeps a separate virtual wallet", a
   expect((await page.request.get("/api/auth/me")).status()).toBe(401);
 });
 
-
 test("guest start reports an upstream failure and recovers on retry", async ({ page }) => {
   await page.goto("/");
   const endpoint = "**/api/auth/demo";
   await page.route(endpoint, route => route.fulfill({ status: 502, json: { detail: "The research service is unavailable. Please try again." } }));
   const start = page.getByRole("button", { name: "Explore Live Demo" });
   await start.click();
-  await expect(page.getByRole("alert")).toContainText("Please try again");
+  await expect(page.getByRole("alert").filter({ hasText: "Please try again" })).toBeVisible();
   await expect(start).toBeEnabled();
   await page.unroute(endpoint);
   await start.click();
   await expect(page.getByText("Demo Mode", { exact: true })).toBeVisible();
+});
+
+test("workspace names and catalogue search treat special characters as text", async ({ page }) => {
+  const name = "QA <sample> O'Neil & Co.";
+  await createWorkspace(page, "beginner", undefined, name);
+  await expect(page.getByRole("heading", { name: `Welcome, ${name}` })).toBeVisible();
+  await expect(page.locator("sample")).toHaveCount(0);
+  const query = new URLSearchParams({ q: "O'Neil <sample> & Co." });
+  const result = await page.request.get(`/api/market-data/catalogue?${query}`);
+  expect(result.ok()).toBe(true);
+  expect((await result.json()).items).toEqual([]);
 });

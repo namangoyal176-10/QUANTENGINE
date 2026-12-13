@@ -56,7 +56,7 @@ function WorkspaceModeSelect({ label, value, busy, update }: {
 export function Terminal({ page, lesson, initialSession }: { page: string; lesson?: string; initialSession: Session }) {
   const client = useQueryClient();
   const router = useRouter();
-  const session = useQuery({ queryKey: ["session"], queryFn: () => api<Session>("/auth/me"), initialData: initialSession });
+  const session = useQuery({ queryKey: ["session"], queryFn: () => api<Session>("/auth/me"), initialData: initialSession, staleTime: 30_000 });
   const requestedMode = workspaceMode(page);
   const activePage = requestedMode ? "overview" : page;
   const savedMode = workspaceMode(session.data?.profile.mode) ?? "beginner";
