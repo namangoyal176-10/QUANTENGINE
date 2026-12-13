@@ -584,3 +584,96 @@ Frozen manifest SHA-256 e4fc5c81ba4259c2a5bd2dcc1cffb76cb8f29c8ad687e5928e8441ea
 
 
 Verification completed with 87 Pytest and 7 Vitest checks, Ruff, ESLint, TypeScript, and the optimized Next.js build.
+
+## Independent CatBoost confidence replication
+
+**14 December 2026 IST. The 94.57% result reproduced exactly on the original data and did not generalize to the independent cohort.** It was conditional on the frozen 80% confidence threshold and represented 129 of 50,388 scored predictions. All 129 were HOLD. A trailing-class persistence baseline matched all 122 correct decisions. No actionable signal qualified at that threshold on either historical test.
+
+### Original result and chronology audit
+
+Verified the original executable hashes and archived 2007–2008 inputs against the recorded one-time holdout receipt. The follow-up replay was a forensic check. It did not select model parameters, set a confidence rule or replace the published original results. The fit and calibration use the same historical CatBoost setting, input schema, fixed seed and calibrated probabilities.
+
+| Partition fact | First feature date | Last feature date | Last label plus embargo |
+| --- | --- | --- | --- |
+| Final estimator fit | 2003-07-04 | 2006-06-28 | 2006-06-30 |
+| Separate probability calibration | 2006-07-03 | 2006-12-27 | 2006-12-29 |
+| Original independent date evaluation | 2007-01-01 | 2008-12-31 | Training and calibration were complete before this partition |
+
+The model used only signal-close features, including same-date benchmark and cross-sectional information. Future returns and maturity columns were not model inputs. Current listings and historical adjustments still limit the old cohort. CatBoost was an exploratory family alongside other models, and the original 80% result was one of several inspected confidence bins. That test does not establish the reported selective accuracy for another population.
+
+| Original confidence | Scored | Wrong | Coverage | Accuracy | 95% date-block interval | Prevalence | Regime prior | Persistence | Predicted SELL/HOLD/BUY |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 80.00% | 129 | 7 | 0.26% | 94.57% | 89.69% to 98.09% | 3.10% | 1.55% | 94.57% | 0/129/0 |
+| 90.00% | 75 | 2 | 0.15% | 97.33% | 90.48% to 100.00% | 1.33% | 1.33% | 97.33% | 0/75/0 |
+
+At 80%, BAJFINANCE supplied 125 accepted rows and TRIDENT supplied four. All 129 had zero intraday range, with valid positive reported volume under the original quality rule. The next close was exactly unchanged on 122. A descriptive sensitivity check requiring a positive range leaves zero decisions in this original subset. These bars may reflect liquidity, quote granularity or provider history artifacts. Three targeted raw NSE archive requests returned HTTP 403, so the underlying prices could not be independently reconciled. Their correctness cannot establish skill in actionable BUY or SELL calls.
+
+The leading mean absolute CatBoost TreeSHAP contributions to the predicted raw class margin were candle body, high–low range, ATR, upper wick, and one-session momentum. Candle body and wick use a zero-range missing-data branch. Similar leading attributions appeared on the seven errors. SHAP describes model usage and does not prove these features caused the correct decisions.
+
+| Original regime at acceptance | Accepted | Correct |
+| --- | --- | --- |
+| Bearish | 18 | 15 |
+| Sideways | 28 | 28 |
+| Bullish | 83 | 79 |
+
+| Feature | Attribution among correct rows | Attribution among wrong rows |
+| --- | --- | --- |
+| candle_body | 0.4807 | 0.4743 |
+| high_low_range | 0.3654 | 0.3579 |
+| atr_14 | 0.1382 | 0.1009 |
+| upper_wick | 0.1196 | 0.1104 |
+| momentum_1 | 0.0930 | 0.0918 |
+
+### Development-only confidence and coverage sweep
+
+The ten thresholds below use the two original outer development folds, with settings chosen inside the earlier folds. Coverage divides by all 37,042 scored development decisions. Counts use SELL/HOLD/BUY order. Intervals are 95% moving-block bootstrap estimates across entire NSE dates, preserving same-session stock dependence. Comparisons use identical accepted observations. Sparse or ticker-concentrated samples remain unsuitable for population claims even with a narrow estimated interval.
+
+![Development accuracy versus coverage](docs/catboost-accuracy-coverage.png)
+
+| Minimum confidence | Accepted | Correct | Wrong | Coverage | Accuracy | 95% interval | Predicted S/H/B | Observed S/H/B | Prevalence | Regime | Persistence |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 50.00% | 5,662 | 2,826 | 2,836 | 15.29% | 49.91% | 46.11% to 54.32% | 2,962/297/2,403 | 2,382/944/2,336 | 41.26% | 41.26% | 46.22% |
+| 55.00% | 772 | 511 | 261 | 2.08% | 66.19% | 61.09% to 74.16% | 403/258/111 | 274/289/209 | 27.07% | 27.07% | 61.79% |
+| 60.00% | 244 | 214 | 30 | 0.66% | 87.70% | 79.91% to 93.64% | 9/223/12 | 17/207/20 | 8.20% | 8.20% | 89.75% |
+| 65.00% | 192 | 176 | 16 | 0.52% | 91.67% | 86.03% to 95.83% | 0/190/2 | 4/176/12 | 6.25% | 6.25% | 92.71% |
+| 70.00% | 148 | 138 | 10 | 0.40% | 93.24% | 87.10% to 97.40% | 0/148/0 | 3/138/7 | 4.73% | 4.73% | 93.24% |
+| 75.00% | 121 | 115 | 6 | 0.33% | 95.04% | 87.34% to 98.36% | 0/121/0 | 2/115/4 | 3.31% | 3.31% | 95.04% |
+| 80.00% | 96 | 92 | 4 | 0.26% | 95.83% | 87.10% to 99.07% | 0/96/0 | 2/92/2 | 2.08% | 2.08% | 95.83% |
+| 85.00% | 71 | 69 | 2 | 0.19% | 97.18% | 88.24% to 100.00% | 0/71/0 | 1/69/1 | 1.41% | 1.41% | 97.18% |
+| 90.00% | 54 | 52 | 2 | 0.15% | 96.30% | 71.43% to 100.00% | 0/54/0 | 1/52/1 | 1.85% | 1.85% | 96.30% |
+| 95.00% | 38 | 37 | 1 | 0.10% | 97.37% | 75.00% to 100.00% | 0/38/0 | 0/37/1 | 2.63% | 2.63% | 97.37% |
+
+A promotion-oriented threshold needed 80% at the lower interval bound, at least 100 accepted decisions across 20 sessions, at least 5% coverage and positive matched-baseline performance. No threshold met that gate. The 80% confidence rule was frozen for replication, and the 50% threshold was separately frozen as the diagnostic for the 5% and 10% coverage goals. The 20% and 30% coverage floors had no qualifying threshold in the prespecified grid, so no test results were generated for those settings.
+
+### Independent historical verification
+
+The same frozen 2006-era model was scored on fresh authorized 2009–2010 outcomes from 65 equities, with all names from the earlier 52-stock study excluded. Historical 2007–2008 rows supplied causal feature warm-up only. The chosen model and confidence rules were fixed before the 2009–2010 bars were acquired. The final receipt is exclusive. There were 31,854 scored observations and **41.97% overall accuracy** versus **40.97%** for the training-prevalence baseline. This later historical check remains retrospective.
+
+| Frozen rule | Accepted | Correct | Wrong | Coverage | Accuracy | 95% interval | Predicted S/H/B | Observed S/H/B | Prevalence | Regime | Persistence |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 50.00% | 4,219 | 1,988 | 2,231 | 13.24% | 47.12% | 43.01% to 54.72% | 2,706/101/1,412 | 1,727/492/2,000 | 47.40% | 46.31% | 43.16% |
+| 80.00% | 3 | 2 | 1 | 0.01% | 66.67% | 0.00% to 100.00% | 0/3/0 | 0/2/1 | 33.33% | 0.00% | 66.67% |
+
+At 50% confidence, the gain against matched prevalence was −0.28 percentage points, with a paired 95% interval of −7.50 to +9.72 points. The 80% rule again produced only HOLD, matching persistence on two correct decisions out of three. Neither result supports 80% actionable accuracy at a meaningful coverage.
+
+Trades are long-only paper simulations with a maximum of three accepted BUY entries per date, next-open execution, 25% sleeve allocation, 1% prior volume cap and a 3% stop. They include brokerage, taxes, transaction charges and 10 bps per-side slippage. Stress combines 20 bps and one further session of entry delay, so the order set can change.
+
+| Frozen rule | Paper fills | Win rate | Net return | Sharpe | Sortino | Maximum drawdown | Profit factor | Stress net |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 50.00% | 189 | 38.10% | -0.16% | -0.61 | -0.91 | 0.27% | 0.82 | -0.12% |
+| 80.00% | 0 | — | 0.00% | — | — | 0.00% | — | 0.00% |
+
+### Prospective paper validation
+
+The frozen 80% model logged **102 forecasts for 2026-12-14 IST**, using the completed 2026-12-11 NSE close. The ledger recorded issuance at 00:49 IST, before the 09:00 IST pre-open cutoff verified by the provider. The first batch had **0 accepted signals and 0 virtual orders**. No prospective outcomes have matured yet.
+
+The monitor requires 90 matured sessions with timely forecasts, at least 100 resolved accepted decisions, and acceptance on at least 20 sessions. It extends automatically while evidence is insufficient. Decisions are journaled before the opening cutoff, duplicate batches are rejected, and outcomes are recorded separately after a verified exchange close. The monitor reports matched baseline results, coverage, realized paper P&L and outstanding outcomes. A December 2026 challenger was trained and versioned privately after the initial batch. Challenger retraining does not replace the fixed prospective model.
+
+A detached Mac worker completed its initial scheduled check. A LaunchAgent file was installed and validated. macOS rejected immediate LaunchAgent activation with error 5, so automatic recovery after logout or reboot is unverified. The running worker needs the Mac awake and authorized history available. No 90-session prospective accuracy is claimed.
+
+The study scripts are catboost_replication.py and catboost_shadow_worker.py. The chart and report contain aggregate measurements. Licensed bar data, credentials, predictions and fitted model artifacts stay in the private study directory outside Git.
+
+Threshold freeze SHA-256 08e595ec2b19b40c6a8725e34444b7475e7220b91eed7bc895f3f4d7b9524615. Independent history SHA-256 7c2fc0c2bbda98af010098ba3b73eff41850b66a96e5f0d647cec1c8c47756d7.
+
+
+Verification passed with 91 Pytest checks, 7 Vitest checks, Ruff, ESLint, TypeScript, and the optimized frontend build.
