@@ -1,6 +1,8 @@
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { AuthForm } from "../components/auth";
+import { PredictionAccuracy } from "../components/prediction-accuracy";
+import { ModelResearch } from "../components/model-research";
 import { Methodology } from "../components/methodology";
 import { Recovery } from "../components/recovery";
 import { GuestDemo } from "../components/guest-demo";
@@ -45,7 +47,11 @@ export default async function Page({ params, searchParams }: {
     return <AuthForm signup={publicPage === "register"} mode={workspaceMode(query.mode)} destination={destination}
       options={options} oauthError={typeof query.oauth_error === "string" ? query.oauth_error : undefined} />;
   }
-  if (publicPage === "methodology") return <Methodology signedIn={Boolean(await readSession())} />;
+  if (publicPage === "methodology") {
+    const session = await readSession();
+    return <Methodology signedIn={Boolean(session)}>{session && !session.demo && <PredictionAccuracy />}</Methodology>;
+  }
+  if (publicPage === "model-research") return <ModelResearch />;
   if (publicPage === "verify-email") return <VerifyEmail />;
   if (publicPage === "demo") redirect(authPath("login"));
   const entry = content[publicPage];

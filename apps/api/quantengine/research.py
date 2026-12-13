@@ -3,10 +3,12 @@
 import math
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Literal
 from uuid import uuid4
 
 from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
@@ -481,6 +483,28 @@ def backtest(data: BacktestRequest, request: Request):
             sector_context(data.symbol, rows, feed) if "sector_rotation" in unique else None,
         ),
     }
+
+
+@router.get("/prediction-audit")
+def prediction_audit(request: Request):
+    account = account_for(request, required=True)
+    if not authorized_upstox(account):
+        raise HTTPException(403, "Historical prediction audit is restricted to the configured data owner")
+    path = Path(__file__).with_name("prediction_audit.json")
+    if not path.is_file():
+        raise HTTPException(404, "No measured audit is available")
+    return FileResponse(path, media_type="application/json")
+
+
+@router.get("/advanced-model-audit")
+def advanced_model_audit(request: Request):
+    account = account_for(request, required=True)
+    if not authorized_upstox(account):
+        raise HTTPException(403, "Model research is restricted to the configured data owner")
+    path = Path(__file__).with_name("advanced_model_audit.json")
+    if not path.is_file():
+        raise HTTPException(404, "No completed advanced audit is available")
+    return FileResponse(path, media_type="application/json")
 
 
 @router.get("/predictions/{symbol}")

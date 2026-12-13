@@ -1,0 +1,710 @@
+{
+  "date": "14 December 2026 IST",
+  "holdout": [
+    "2007-01-01",
+    "2008-12-31"
+  ],
+  "eligible": 102,
+  "broad": 240,
+  "observations": 148818,
+  "previous": 0.43130953076608425,
+  "target": 0.8,
+  "rows": [
+    {
+      "model": "Fit prevalence",
+      "horizon": 1,
+      "accuracy": 0.3943399222036993,
+      "baseline": 0.42260061919504643,
+      "n": 50388,
+      "correct": 19870,
+      "coverage": 0.0,
+      "retained": null,
+      "net": 0.0,
+      "approved": false
+    },
+    {
+      "model": "Regime prior",
+      "horizon": 1,
+      "accuracy": 0.4066047471620227,
+      "baseline": 0.42260061919504643,
+      "n": 50388,
+      "correct": 20488,
+      "coverage": 0.0,
+      "retained": null,
+      "net": 0.0,
+      "approved": false
+    },
+    {
+      "model": "Persistence",
+      "horizon": 1,
+      "accuracy": 0.42260061919504643,
+      "baseline": 0.42260061919504643,
+      "n": 50388,
+      "correct": 21294,
+      "coverage": 0.835040088910058,
+      "retained": null,
+      "net": -0.018512642151606862,
+      "approved": false
+    },
+    {
+      "model": "Logistic regression",
+      "horizon": 1,
+      "accuracy": 0.4328014606652378,
+      "baseline": 0.42260061919504643,
+      "n": 50388,
+      "correct": 21808,
+      "coverage": 0.01107406525363186,
+      "retained": null,
+      "net": -0.00429088549465706,
+      "approved": false
+    },
+    {
+      "model": "Random Forest",
+      "horizon": 1,
+      "accuracy": 0.4458204334365325,
+      "baseline": 0.42260061919504643,
+      "n": 50388,
+      "correct": 22464,
+      "coverage": 0.010677145352067985,
+      "retained": null,
+      "net": -0.0009656502932821054,
+      "approved": false
+    },
+    {
+      "model": "Extra Trees",
+      "horizon": 1,
+      "accuracy": 0.4385171072477574,
+      "baseline": 0.42260061919504643,
+      "n": 50388,
+      "correct": 22096,
+      "coverage": 0.06823053107882826,
+      "retained": null,
+      "net": -0.0020075401108998747,
+      "approved": false
+    },
+    {
+      "model": "XGBoost",
+      "horizon": 1,
+      "accuracy": 0.43339684051758354,
+      "baseline": 0.42260061919504643,
+      "n": 50388,
+      "correct": 21838,
+      "coverage": 0.12137810589822973,
+      "retained": null,
+      "net": -0.00683455224017282,
+      "approved": false
+    },
+    {
+      "model": "LightGBM",
+      "horizon": 1,
+      "accuracy": 0.4376835754544733,
+      "baseline": 0.42260061919504643,
+      "n": 50388,
+      "correct": 22054,
+      "coverage": 0.08400809716599189,
+      "retained": null,
+      "net": -0.006343119867994851,
+      "approved": false
+    },
+    {
+      "model": "CatBoost",
+      "horizon": 1,
+      "accuracy": 0.44770580296896084,
+      "baseline": 0.42260061919504643,
+      "n": 50388,
+      "correct": 22559,
+      "coverage": 0.0652337858220211,
+      "retained": null,
+      "net": 0.0009427434285154135,
+      "approved": false
+    },
+    {
+      "model": "Linear SVM",
+      "horizon": 1,
+      "accuracy": 0.43550051599587203,
+      "baseline": 0.42260061919504643,
+      "n": 50388,
+      "correct": 21944,
+      "coverage": 0.008414701913153966,
+      "retained": null,
+      "net": -0.004364700993921611,
+      "approved": false
+    },
+    {
+      "model": "Ridge return",
+      "horizon": 1,
+      "accuracy": 0.39525283797729616,
+      "baseline": 0.42260061919504643,
+      "n": 50388,
+      "correct": 19916,
+      "coverage": 0.00013892196554732283,
+      "retained": null,
+      "net": 0.0,
+      "approved": false
+    },
+    {
+      "model": "Equal-weight hybrid",
+      "horizon": 1,
+      "accuracy": 0.4344883702468842,
+      "baseline": 0.42260061919504643,
+      "n": 50388,
+      "correct": 21893,
+      "coverage": 0.0150631102643487,
+      "retained": null,
+      "net": -0.00036217917918723863,
+      "approved": false
+    },
+    {
+      "model": "OOF stack",
+      "horizon": 1,
+      "accuracy": 0.4352226720647773,
+      "baseline": 0.42260061919504643,
+      "n": 50388,
+      "correct": 21930,
+      "coverage": 0.04931729776931015,
+      "retained": null,
+      "net": -0.002361210953116255,
+      "approved": false
+    },
+    {
+      "model": "Regime-adaptive hybrid",
+      "horizon": 1,
+      "accuracy": 0.43637373977931254,
+      "baseline": 0.42260061919504643,
+      "n": 50388,
+      "correct": 21988,
+      "coverage": 0.0328451218544098,
+      "retained": null,
+      "net": -0.0017269252840254046,
+      "approved": false
+    },
+    {
+      "model": "Fit prevalence",
+      "horizon": 5,
+      "accuracy": 0.40406162464985995,
+      "baseline": 0.4080832332933173,
+      "n": 49980,
+      "correct": 20195,
+      "coverage": 0.0,
+      "retained": null,
+      "net": 0.0,
+      "approved": false
+    },
+    {
+      "model": "Regime prior",
+      "horizon": 5,
+      "accuracy": 0.40406162464985995,
+      "baseline": 0.4080832332933173,
+      "n": 49980,
+      "correct": 20195,
+      "coverage": 0.0,
+      "retained": null,
+      "net": 0.0,
+      "approved": false
+    },
+    {
+      "model": "Persistence",
+      "horizon": 5,
+      "accuracy": 0.4080832332933173,
+      "baseline": 0.4080832332933173,
+      "n": 49980,
+      "correct": 20396,
+      "coverage": 0.8548219287715086,
+      "retained": null,
+      "net": -0.023301396469501245,
+      "approved": false
+    },
+    {
+      "model": "Logistic regression",
+      "horizon": 5,
+      "accuracy": 0.415406162464986,
+      "baseline": 0.4080832332933173,
+      "n": 49980,
+      "correct": 20762,
+      "coverage": 0.03155262104841938,
+      "retained": null,
+      "net": -0.009196000958279882,
+      "approved": false
+    },
+    {
+      "model": "Random Forest",
+      "horizon": 5,
+      "accuracy": 0.42615046018407365,
+      "baseline": 0.4080832332933173,
+      "n": 49980,
+      "correct": 21299,
+      "coverage": 0.0025210084033613356,
+      "retained": null,
+      "net": 0.0,
+      "approved": false
+    },
+    {
+      "model": "Extra Trees",
+      "horizon": 5,
+      "accuracy": 0.42887154861944776,
+      "baseline": 0.4080832332933173,
+      "n": 49980,
+      "correct": 21435,
+      "coverage": 0.2329131652661064,
+      "retained": null,
+      "net": -0.01089773725672638,
+      "approved": false
+    },
+    {
+      "model": "XGBoost",
+      "horizon": 5,
+      "accuracy": 0.43493397358943575,
+      "baseline": 0.4080832332933173,
+      "n": 49980,
+      "correct": 21738,
+      "coverage": 0.05196078431372553,
+      "retained": null,
+      "net": -0.0032740108438454874,
+      "approved": false
+    },
+    {
+      "model": "LightGBM",
+      "horizon": 5,
+      "accuracy": 0.4414765906362545,
+      "baseline": 0.4080832332933173,
+      "n": 49980,
+      "correct": 22065,
+      "coverage": 0.023789515806322492,
+      "retained": null,
+      "net": -0.0015526091199133951,
+      "approved": false
+    },
+    {
+      "model": "CatBoost",
+      "horizon": 5,
+      "accuracy": 0.42108843537414964,
+      "baseline": 0.4080832332933173,
+      "n": 49980,
+      "correct": 21046,
+      "coverage": 0.16498599439775907,
+      "retained": null,
+      "net": -0.011147937073925251,
+      "approved": false
+    },
+    {
+      "model": "Linear SVM",
+      "horizon": 5,
+      "accuracy": 0.4162064825930372,
+      "baseline": 0.4080832332933173,
+      "n": 49980,
+      "correct": 20802,
+      "coverage": 0.09865946378551416,
+      "retained": null,
+      "net": -0.015140456684994197,
+      "approved": false
+    },
+    {
+      "model": "Ridge return",
+      "horizon": 5,
+      "accuracy": 0.4095438175270108,
+      "baseline": 0.4080832332933173,
+      "n": 49980,
+      "correct": 20469,
+      "coverage": 0.03311324529811921,
+      "retained": null,
+      "net": -0.0043454293105581465,
+      "approved": false
+    },
+    {
+      "model": "Equal-weight hybrid",
+      "horizon": 5,
+      "accuracy": 0.417406962785114,
+      "baseline": 0.4080832332933173,
+      "n": 49980,
+      "correct": 20862,
+      "coverage": 0.02262905162064821,
+      "retained": null,
+      "net": -0.002071572071509986,
+      "approved": false
+    },
+    {
+      "model": "OOF stack",
+      "horizon": 5,
+      "accuracy": 0.41884753901560623,
+      "baseline": 0.4080832332933173,
+      "n": 49980,
+      "correct": 20934,
+      "coverage": 0.012885154061624604,
+      "retained": null,
+      "net": -0.0028443034386516075,
+      "approved": false
+    },
+    {
+      "model": "Regime-adaptive hybrid",
+      "horizon": 5,
+      "accuracy": 0.416686674669868,
+      "baseline": 0.4080832332933173,
+      "n": 49980,
+      "correct": 20826,
+      "coverage": 0.0048419367747098985,
+      "retained": null,
+      "net": -0.0011990603218262619,
+      "approved": false
+    },
+    {
+      "model": "Fit prevalence",
+      "horizon": 20,
+      "accuracy": 0.4065634674922601,
+      "baseline": 0.4177296181630547,
+      "n": 48450,
+      "correct": 19698,
+      "coverage": 0.0,
+      "retained": null,
+      "net": 0.0,
+      "approved": false
+    },
+    {
+      "model": "Regime prior",
+      "horizon": 20,
+      "accuracy": 0.4065634674922601,
+      "baseline": 0.4177296181630547,
+      "n": 48450,
+      "correct": 19698,
+      "coverage": 0.0,
+      "retained": null,
+      "net": 0.0,
+      "approved": false
+    },
+    {
+      "model": "Persistence",
+      "horizon": 20,
+      "accuracy": 0.4177296181630547,
+      "baseline": 0.4177296181630547,
+      "n": 48450,
+      "correct": 20239,
+      "coverage": 0.8755417956656346,
+      "retained": null,
+      "net": -0.014769935165029335,
+      "approved": false
+    },
+    {
+      "model": "Logistic regression",
+      "horizon": 20,
+      "accuracy": 0.41748194014447887,
+      "baseline": 0.4177296181630547,
+      "n": 48450,
+      "correct": 20227,
+      "coverage": 0.4818163054695562,
+      "retained": null,
+      "net": -0.021294831462746244,
+      "approved": false
+    },
+    {
+      "model": "Random Forest",
+      "horizon": 20,
+      "accuracy": 0.41721362229102166,
+      "baseline": 0.4177296181630547,
+      "n": 48450,
+      "correct": 20214,
+      "coverage": 0.2055727554179566,
+      "retained": null,
+      "net": -0.006717948112651362,
+      "approved": false
+    },
+    {
+      "model": "Extra Trees",
+      "horizon": 20,
+      "accuracy": 0.41688338493292054,
+      "baseline": 0.4177296181630547,
+      "n": 48450,
+      "correct": 20198,
+      "coverage": 0.6298039215686275,
+      "retained": null,
+      "net": -0.026484026651397374,
+      "approved": false
+    },
+    {
+      "model": "XGBoost",
+      "horizon": 20,
+      "accuracy": 0.4165325077399381,
+      "baseline": 0.4177296181630547,
+      "n": 48450,
+      "correct": 20181,
+      "coverage": 0.3520949432404541,
+      "retained": null,
+      "net": -0.02402540244927376,
+      "approved": false
+    },
+    {
+      "model": "LightGBM",
+      "horizon": 20,
+      "accuracy": 0.41797729618163054,
+      "baseline": 0.4177296181630547,
+      "n": 48450,
+      "correct": 20251,
+      "coverage": 0.45739938080495357,
+      "retained": null,
+      "net": -0.022440022018779038,
+      "approved": false
+    },
+    {
+      "model": "CatBoost",
+      "horizon": 20,
+      "accuracy": 0.4152528379772962,
+      "baseline": 0.4177296181630547,
+      "n": 48450,
+      "correct": 20119,
+      "coverage": 0.6225386996904025,
+      "retained": null,
+      "net": -0.03472022474698466,
+      "approved": false
+    },
+    {
+      "model": "Linear SVM",
+      "horizon": 20,
+      "accuracy": 0.4168421052631579,
+      "baseline": 0.4177296181630547,
+      "n": 48450,
+      "correct": 20196,
+      "coverage": 0.5704231166150671,
+      "retained": null,
+      "net": -0.016821267501878956,
+      "approved": false
+    },
+    {
+      "model": "Ridge return",
+      "horizon": 20,
+      "accuracy": 0.4065634674922601,
+      "baseline": 0.4177296181630547,
+      "n": 48450,
+      "correct": 19698,
+      "coverage": 0.05715170278637771,
+      "retained": null,
+      "net": -0.004000101031261805,
+      "approved": false
+    },
+    {
+      "model": "Equal-weight hybrid",
+      "horizon": 20,
+      "accuracy": 0.4169453044375645,
+      "baseline": 0.4177296181630547,
+      "n": 48450,
+      "correct": 20201,
+      "coverage": 0.3540970072239422,
+      "retained": null,
+      "net": -0.01505310197323817,
+      "approved": false
+    },
+    {
+      "model": "OOF stack",
+      "horizon": 20,
+      "accuracy": 0.41708978328173374,
+      "baseline": 0.4177296181630547,
+      "n": 48450,
+      "correct": 20208,
+      "coverage": 0.33673890608875134,
+      "retained": null,
+      "net": -0.007631483572722031,
+      "approved": false
+    },
+    {
+      "model": "Regime-adaptive hybrid",
+      "horizon": 20,
+      "accuracy": 0.4165531475748194,
+      "baseline": 0.4177296181630547,
+      "n": 48450,
+      "correct": 20182,
+      "coverage": 0.3456759545923632,
+      "retained": null,
+      "net": -0.009697520142008087,
+      "approved": false
+    }
+  ],
+  "selected": [
+    {
+      "model": "Regime-adaptive hybrid",
+      "horizon": 1,
+      "accuracy": 0.43637373977931254,
+      "baseline": 0.42260061919504643,
+      "n": 50388,
+      "correct": 21988,
+      "coverage": 0.0328451218544098,
+      "retained": null,
+      "net": -0.0017269252840254046,
+      "approved": false
+    },
+    {
+      "model": "Regime-adaptive hybrid",
+      "horizon": 5,
+      "accuracy": 0.416686674669868,
+      "baseline": 0.4080832332933173,
+      "n": 49980,
+      "correct": 20826,
+      "coverage": 0.0048419367747098985,
+      "retained": null,
+      "net": -0.0011990603218262619,
+      "approved": false
+    },
+    {
+      "model": "Regime-adaptive hybrid",
+      "horizon": 20,
+      "accuracy": 0.4165531475748194,
+      "baseline": 0.4177296181630547,
+      "n": 48450,
+      "correct": 20182,
+      "coverage": 0.3456759545923632,
+      "retained": null,
+      "net": -0.009697520142008087,
+      "approved": false
+    }
+  ],
+  "importance": [
+    {
+      "feature": "index_NIFTYMETAL",
+      "weight": 0.07835105061531067
+    },
+    {
+      "feature": "atr_14",
+      "weight": 0.053330738097429276
+    },
+    {
+      "feature": "volatility_20",
+      "weight": 0.05324694141745567
+    },
+    {
+      "feature": "index_NIFTYBANK",
+      "weight": 0.04862956330180168
+    },
+    {
+      "feature": "index_NIFTYENERGY",
+      "weight": 0.043147388845682144
+    },
+    {
+      "feature": "index_NIFTYFMCG",
+      "weight": 0.03511488065123558
+    },
+    {
+      "feature": "nifty_60",
+      "weight": 0.032949481159448624
+    },
+    {
+      "feature": "index_NIFTYIT",
+      "weight": 0.02979903668165207
+    }
+  ],
+  "thresholds": [
+    {
+      "horizon": 1,
+      "threshold": 0.6,
+      "n": 1655,
+      "correct": 1029,
+      "wrong": 626,
+      "coverage": 0.03284512185440978,
+      "accuracy": 0.6217522658610272
+    },
+    {
+      "horizon": 1,
+      "threshold": 0.7,
+      "n": 202,
+      "correct": 191,
+      "wrong": 11,
+      "coverage": 0.004008891005795031,
+      "accuracy": 0.9455445544554455
+    },
+    {
+      "horizon": 1,
+      "threshold": 0.8,
+      "n": 92,
+      "correct": 89,
+      "wrong": 3,
+      "coverage": 0.0018258315471937764,
+      "accuracy": 0.967391304347826
+    },
+    {
+      "horizon": 1,
+      "threshold": 0.9,
+      "n": 16,
+      "correct": 16,
+      "wrong": 0,
+      "coverage": 0.00031753592125109155,
+      "accuracy": 1.0
+    },
+    {
+      "horizon": 5,
+      "threshold": 0.6,
+      "n": 242,
+      "correct": 165,
+      "wrong": 77,
+      "coverage": 0.004841936774709884,
+      "accuracy": 0.6818181818181818
+    },
+    {
+      "horizon": 5,
+      "threshold": 0.7,
+      "n": 86,
+      "correct": 68,
+      "wrong": 18,
+      "coverage": 0.001720688275310124,
+      "accuracy": 0.7906976744186046
+    },
+    {
+      "horizon": 5,
+      "threshold": 0.8,
+      "n": 48,
+      "correct": 39,
+      "wrong": 9,
+      "coverage": 0.0009603841536614646,
+      "accuracy": 0.8125
+    },
+    {
+      "horizon": 5,
+      "threshold": 0.9,
+      "n": 2,
+      "correct": 2,
+      "wrong": 0,
+      "coverage": 4.001600640256102e-05,
+      "accuracy": 1.0
+    },
+    {
+      "horizon": 20,
+      "threshold": 0.6,
+      "n": 16748,
+      "correct": 7011,
+      "wrong": 9737,
+      "coverage": 0.3456759545923633,
+      "accuracy": 0.4186171483162169
+    },
+    {
+      "horizon": 20,
+      "threshold": 0.7,
+      "n": 0,
+      "correct": 0,
+      "wrong": 0,
+      "coverage": 0.0,
+      "accuracy": null
+    },
+    {
+      "horizon": 20,
+      "threshold": 0.8,
+      "n": 0,
+      "correct": 0,
+      "wrong": 0,
+      "coverage": 0.0,
+      "accuracy": null
+    },
+    {
+      "horizon": 20,
+      "threshold": 0.9,
+      "n": 0,
+      "correct": 0,
+      "wrong": 0,
+      "coverage": 0.0,
+      "accuracy": null
+    }
+  ],
+  "rejected": [
+    "1 sessions: credible accuracy gain, coverage, net and stress positive, verified historical universe and adjustments, prospective validation",
+    "5 sessions: credible accuracy gain, coverage, net and stress positive, verified historical universe and adjustments, prospective validation",
+    "20 sessions: credible accuracy gain, proper scores, net and stress positive, verified historical universe and adjustments, prospective validation"
+  ],
+  "limits": [
+    "Historical point-in-time membership and corporate action coverage remain incomplete.",
+    "Verified prospective accuracy is unavailable.",
+    "The data excludes timestamped fundamental and sentiment features."
+  ]
+}
