@@ -64,36 +64,44 @@ jobs:
           QUANTENGINE_PROXY_SECRET: browser-fixture-gateway-key-not-a-real-secret
         run: |
           alembic upgrade head
-          PYTHONPATH=.:apps/api uvicorn quantengine.main:app --host 127.0.0.1 --port 8001 > api-ci.log 2>&1 &
-          api_pid=$!
           npm --prefix apps/web run start -- --hostname 127.0.0.1 > web-ci.log 2>&1 &
           web_pid=$!
-          trap 'kill "$api_pid" "$web_pid" 2>/dev/null || true' EXIT
-          for attempt in $(seq 1 30); do
-            if curl -fs http://127.0.0.1:3000/api/health; then break; fi
-            sleep 1
-          done
-          curl -fs http://127.0.0.1:3000/api/health
+          api_pid=
+          trap 'kill ${api_pid:+"$api_pid"} "$web_pid" 2>/dev/null || true' EXIT
+          start_api() {
+            PYTHONPATH=tests:.:apps/api uvicorn "$1" --host 127.0.0.1 --port 8001 > "$2" 2>&1 &
+            api_pid=$!
+            for attempt in $(seq 1 30); do
+              if curl -fs http://127.0.0.1:3000/api/health; then return; fi
+              sleep 1
+            done
+            curl -fs http://127.0.0.1:3000/api/health
+          }
+          stop_api() {
+            kill "$api_pid"
+            wait "$api_pid" || true
+            api_pid=
+          }
+          start_api quantengine.main:app api-ci.log
           QUANTENGINE_SCREENSHOTS="$RUNNER_TEMP/quantengine-screenshots" npm --prefix apps/web run e2e -- --grep-invert 'Resend-backed'
+          stop_api
+          # All test browsers share one loopback address in CI. Reset process-local rate limits between suites.
+          start_api quantengine.main:app api-mobile-ci.log
           QE_MOBILE_AUTH=1 npm --prefix apps/web run e2e -- terminal.spec.ts --grep "guest demo opens"
+          stop_api
+          start_api quantengine.main:app api-firefox-ci.log
           QE_FIREFOX=1 npm --prefix apps/web run e2e -- terminal.spec.ts --grep "guest demo opens"
-          kill "$api_pid"
-          wait "$api_pid" || true
+          stop_api
           export QE_TEST_OUTBOX="$RUNNER_TEMP/quantengine-resend-fixture.jsonl"
           export QUANTENGINE_DATABASE_URL="sqlite:///$RUNNER_TEMP/quantengine-recovery.db"
           export QUANTENGINE_RESEND_API_KEY="re_browser_fixture"
           export QUANTENGINE_RESEND_FROM="QuantEngine Test <test@example.com>"
           export QUANTENGINE_PUBLIC_ORIGIN="http://127.0.0.1:3000"
           alembic upgrade head
-          PYTHONPATH=tests:.:apps/api uvicorn recovery_fixture_app:app --host 127.0.0.1 --port 8001 > recovery-ci.log 2>&1 &
-          api_pid=$!
-          for attempt in $(seq 1 30); do
-            if curl -fs http://127.0.0.1:3000/api/health; then break; fi
-            sleep 1
-          done
-          curl -fs http://127.0.0.1:3000/api/health
+          start_api recovery_fixture_app:app recovery-ci.log
           npm --prefix apps/web run e2e -- recovery.spec.ts --grep 'Resend-backed'
           QE_MOBILE_AUTH=1 npm --prefix apps/web run e2e -- recovery.spec.ts --grep 'Resend-backed'
+          export CHROME_PATH="$(cd apps/web && node -p "require('playwright').chromium.executablePath()")"
           for profile in mobile desktop; do
             config=()
             if [ "$profile" = desktop ]; then config=(--preset=desktop); fi
@@ -116,5 +124,7 @@ jobs:
           path: |
             apps/web/test-results/
             api-ci.log
+            api-mobile-ci.log
+            api-firefox-ci.log
             web-ci.log
             recovery-ci.log
