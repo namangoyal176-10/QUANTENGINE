@@ -6,7 +6,7 @@ import Link from "next/link";
 
 import { api, type DataSource } from "./api";
 import { Load, PageHeading } from "./market";
-import { useLiveMarket } from "./live-market";
+import { useLiveMarket } from "./live-market-query";
 
 type Quality = { observations: number; first_session: string; last_session: string; age_days: number;
   stale: boolean; weekday_gaps_including_holidays: number; zero_volume_sessions: number; large_close_moves: number };

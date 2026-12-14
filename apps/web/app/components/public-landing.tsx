@@ -1,7 +1,6 @@
 import Link from "next/link";
-import { Activity, ArrowDown, CandlestickChart, Database, FlaskConical, GitBranch, ShieldCheck, Wallet } from "lucide-react";
+import { Activity, ArrowDown, ArrowRight, CandlestickChart, Database, FlaskConical, GitBranch, ShieldCheck, Wallet } from "lucide-react";
 import { Brand } from "./brand";
-import { GuestDemo } from "./guest-demo";
 
 const repository = "https://github.com/namangoyal176-10/QUANTENGINE";
 const features = [
@@ -20,8 +19,8 @@ export function PublicLanding() {
       <div className="hero-copy"><div className="eyebrow"><Activity size={16} /> Indian equities research</div>
         <h1>Research a trade.<em>Then rehearse it.</em></h1>
         <p>QuantEngine brings market research, model validation, and virtual execution together in one workspace. Explore it in beginner or professional mode.</p>
-        <div className="hero-actions"><GuestDemo /><a className="button secondary" href={repository}><GitBranch aria-hidden="true" size={17} /> View GitHub</a></div>
-        <div className="hero-note"><ShieldCheck size={16} /> No account required. Demo prices and fills are simulated.</div>
+        <div className="hero-actions"><Link className="button primary" href="/login">Get Started <ArrowRight aria-hidden="true" size={17} /></Link><a className="button secondary" href={repository}><GitBranch aria-hidden="true" size={17} /> View GitHub</a></div>
+        <div className="hero-note"><ShieldCheck size={16} /> Sign in to your workspace. Paper trading uses virtual funds.</div>
       </div>
       <section className="panel hero-visual landing-workflow" aria-label="Research workflow">
         <div className="panel-header"><div className="instrument-mark"><Activity size={20} /></div><div><strong>Research workflow</strong><p className="small muted">From an observation to a paper order</p></div></div>

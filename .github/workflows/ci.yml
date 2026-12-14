@@ -64,7 +64,7 @@ jobs:
           done
           curl -fs http://127.0.0.1:3000/api/health
           QUANTENGINE_SCREENSHOTS="$RUNNER_TEMP/quantengine-screenshots" npm --prefix apps/web run e2e -- --grep-invert 'Resend-backed'
-          QE_MOBILE_AUTH=1 npm --prefix apps/web run e2e -- terminal.spec.ts --grep "guest demo opens"
+          QE_MOBILE_AUTH=1 npm --prefix apps/web run e2e -- terminal.spec.ts --grep "compulsory sign-in"
           kill "$api_pid"
           wait "$api_pid" || true
           export QE_TEST_OUTBOX="$RUNNER_TEMP/quantengine-resend-fixture.jsonl"
@@ -96,3 +96,66 @@ jobs:
             api-ci.log
             web-ci.log
             recovery-ci.log
+  dashboard-performance:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.14'
+          cache: pip
+          cache-dependency-path: apps/api/requirements.txt
+      - run: python -m pip install -r apps/api/requirements.txt
+      - run: npm --prefix apps/web ci
+      - run: cd apps/web && npx playwright install --with-deps chromium
+      - name: Compare dashboard navigation on the base and candidate builds
+        env:
+          BASE_COMMIT: ${{ github.event.pull_request.base.sha }}
+          QUANTENGINE_PROXY_SECRET: performance-fixture-gateway-key-not-a-real-secret
+        run: |
+          set -euo pipefail
+          checkout="$PWD"
+          baseline="$RUNNER_TEMP/quantengine-baseline"
+          mkdir -p "$baseline"
+          git archive "$BASE_COMMIT" | tar -x -C "$baseline"
+          npm --prefix "$baseline/apps/web" ci
+          for revision in baseline candidate; do
+            if [ "$revision" = baseline ]; then
+              cd "$baseline"
+            else
+              cd "$checkout"
+            fi
+            export QUANTENGINE_DATABASE_URL="sqlite:///$RUNNER_TEMP/timing-$revision.db"
+            alembic upgrade head
+            npm --prefix apps/web run build
+            initial="$(date +%s%3N)"
+            PYTHONPATH=.:apps/api uvicorn quantengine.main:app --host 127.0.0.1 --port 8001 > "$RUNNER_TEMP/$revision-api.log" 2>&1 &
+            api_pid=$!
+            node apps/web/node_modules/next/dist/bin/next start apps/web --hostname 127.0.0.1 > "$RUNNER_TEMP/$revision-web.log" 2>&1 &
+            web_pid=$!
+            trap 'kill "$api_pid" "$web_pid" 2>/dev/null || true' EXIT
+            for attempt in $(seq 1 80); do
+              if curl -fsS http://127.0.0.1:3000/api/health >/dev/null 2>&1; then break; fi
+              sleep 0.25
+            done
+            curl -fsS http://127.0.0.1:3000/api/health
+            echo "$revision local process startup to HTTP health $(($(date +%s%3N) - initial)) ms"
+            cd "$checkout"
+            npm --prefix apps/web run e2e -- dashboard-timing.spec.ts
+            kill "$api_pid" "$web_pid" 2>/dev/null || true
+            wait "$api_pid" "$web_pid" 2>/dev/null || true
+            trap - EXIT
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dashboard-performance-logs
+          path: ${{ runner.temp }}/*-api.log

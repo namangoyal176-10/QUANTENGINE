@@ -56,7 +56,7 @@ test("Resend-backed verification, recovery, session revocation and sign-in", asy
   const other = await browser.newPage();
   try {
     await signIn(other, email, oldPassword);
-    await expect(other).toHaveURL(/\/onboarding$/);
+    await expect(other).toHaveURL(/\/terminal\/beginner$/);
     await other.getByRole("button", { name: /Choose Beginner Mode/ }).click();
     await expect(other).toHaveURL(/\/terminal\/beginner$/);
     const originalWallet = await (await other.request.get("/api/paper")).json();

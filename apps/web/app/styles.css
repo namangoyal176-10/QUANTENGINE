@@ -395,9 +395,6 @@ button.index-card-link:hover { background: var(--panel-alt); }
 }
 
 .guest-action { display: grid; gap: 6px; }
-.guest-cta { min-height: 44px; }
-.auth-demo { display: grid; gap: 8px; border-top: 1px solid var(--border); padding-top: 16px; margin-top: 20px; }
-.auth-demo .guest-cta { width: 100%; }
 .landing-workflow { padding: clamp(16px, 3vw, 28px); }
 .landing-workflow .panel-header { padding: 0 0 18px; }
 .landing-flow { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
@@ -409,7 +406,6 @@ button.index-card-link:hover { background: var(--panel-alt); }
 .landing-architecture h3 { margin: 0 0 8px; }
 .landing-architecture h3 svg { vertical-align: middle; }
 .landing-arrow { color: var(--accent); transform: rotate(-90deg); }
-.demo-banner { margin-bottom: 12px; flex-wrap: wrap; gap: 10px; }
 @media (max-width: 700px) {
   .landing-architecture { grid-template-columns: minmax(0, 1fr); }
   .landing-arrow { transform: none; justify-self: center; }

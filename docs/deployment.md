@@ -46,7 +46,7 @@ Configure authorized Upstox credentials on the API and the worker, using the sam
 ## 5. Verify the hosted site
 
 - Open the deployed frontend and its `/api/health` path. Check that a direct request to the Render application's `/auth/integrations` endpoint is rejected outside the gateway.
-- Register a throwaway account. Open the verification email on a phone. Check that the link uses the Vercel HTTPS origin, then sign in and complete onboarding.
+- Register a throwaway account. Open the verification email on a phone. Check that the link uses the Vercel HTTPS origin, then sign in and confirm the dashboard opens.
 - Test forgot password, one-use reset, password change, login with the replacement password and rejection of the prior password. Check session persistence after a reload, session revocation after reset, and an authenticated API call. Repeat on a physical iPhone and Android phone before inviting users.
 - Check the research, prediction and paper-trading pages. Confirm the optional market worker is alive and licensed market data stays restricted to the configured owner. Check model response times against your Vercel Function duration and backend capacity. [Vercel Function duration](https://vercel.com/docs/functions/configuring-functions/duration)
 
@@ -54,6 +54,13 @@ Local development still supports loopback URLs. These links work on the same dev
 
 ### Restricted demo while email is unavailable
 
-Set `QUANTENGINE_RESTRICTED_DEMO=1` on the API to disable public registration, social sign-in, password recovery and email verification. The API still requires PostgreSQL, a shared gateway secret, secure cookies and the canonical HTTPS frontend origin. Password sign-in is limited to operator-provisioned accounts with `restricted_demo_access: true` in their server-side profile. Visitors can start a separate two-hour guest workspace with simulated prices and no access to authorized data. Use a dedicated demo database and keep its credentials private.
+Set `QUANTENGINE_RESTRICTED_DEMO=1` on the API to disable public registration, social sign-in, password recovery and email verification. The API still requires PostgreSQL, a shared gateway secret, secure cookies and the canonical HTTPS frontend origin. Password sign-in is limited to operator-provisioned accounts with `restricted_demo_access: true` in their server-side profile. The dashboard also requires a provisioned account in this mode. Previously issued anonymous cookies are rejected. Keep credentials private and preserve the existing database and account IDs during the release.
 
 Once the Resend sender is verified, configure the full production email settings and remove `QUANTENGINE_RESTRICTED_DEMO` to reopen registration and email workflows.
+
+
+### Releasing compulsory authentication
+
+Deploy the FastAPI and Vercel revisions from the same approved branch. Enable public signup only after the Render service has a verified `QUANTENGINE_RESEND_FROM` and a sending-only `QUANTENGINE_RESEND_API_KEY`. Set `QUANTENGINE_PUBLIC_ORIGIN` to the canonical Vercel HTTPS origin and include it in `QUANTENGINE_ORIGINS`. Clear `QUANTENGINE_RESTRICTED_DEMO` only once email verification and password recovery can be tested with a controlled mailbox. Keep the same gateway secret on Render and Vercel and retain `QUANTENGINE_SECURE_COOKIE=1` on Render. This release uses the existing database schema.
+
+Before promoting, check that signed-out dashboard navigation redirects to login, protected API calls return 401, and old anonymous sessions cannot read the workspace. With a test account, sign in, reload the dashboard, verify signup and password recovery if enabled, and confirm the paper portfolio survives logout and sign-in. Authenticate the Render CLI to inspect service startup and request logs when recording cold and warm timings.
