@@ -8,8 +8,13 @@ import shlex
 import sqlite3
 import tempfile
 import time
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
+from dataclasses import asdict
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
+from threading import Lock
+from urllib.parse import quote
 
 import joblib
 import numpy as np
@@ -85,7 +90,7 @@ def issue(db, source, target, issued, cutoff, model, threshold, predictions):
         raise ValueError("Forecast issuance must precede the exchange opening cutoff")
     with db:
         cursor = db.execute(
-            "INSERT OR IGNORE INTO batches VALUES(?,?,?,?,?,?)",
+            "INSERT INTO batches(target,source,issued_at,cutoff,model,threshold) VALUES(?,?,?,?,?,?) ON CONFLICT(target) DO NOTHING",
             (target, source, issued.isoformat(), cutoff.isoformat(), model, threshold),
         )
         if not cursor.rowcount:
@@ -139,7 +144,10 @@ def settle(db, archive, completed, now):
         for bar in archive["series"]["NIFTY50"]["rows"]:
             first = db.execute("SELECT min(target) FROM batches").fetchone()[0]
             if first and first <= bar["date"] <= str(completed):
-                db.execute("INSERT OR IGNORE INTO maturities VALUES(?,?)", (bar["date"], now.isoformat()))
+                db.execute(
+                    "INSERT INTO maturities VALUES(?,?) ON CONFLICT(target) DO NOTHING",
+                    (bar["date"], now.isoformat()),
+                )
     return len(pending)
 
 
@@ -152,9 +160,10 @@ def monitor(db):
         LEFT JOIN outcomes o USING(target,symbol) WHERE o.target IS NULL
     """).fetchone()[0]
     counts = db.execute("""
-        SELECT count(*),sum(f.predicted=o.observed),sum(f.accepted),
-               sum(f.accepted AND f.predicted=o.observed),sum(f.accepted AND f.baseline=o.observed),
-               count(DISTINCT CASE WHEN f.accepted THEN f.target END),
+        SELECT count(*),sum(CASE WHEN f.predicted=o.observed THEN 1 ELSE 0 END),sum(f.accepted),
+               sum(CASE WHEN f.accepted=1 AND f.predicted=o.observed THEN 1 ELSE 0 END),
+               sum(CASE WHEN f.accepted=1 AND f.baseline=o.observed THEN 1 ELSE 0 END),
+               count(DISTINCT CASE WHEN f.accepted=1 THEN f.target END),
                sum(o.net_paper),sum(o.filled)
         FROM forecasts f JOIN outcomes o USING(target,symbol)
     """).fetchone()
@@ -185,6 +194,66 @@ def monitor(db):
     }
 
 
+def collect_closed_today(spec, token, day):
+    """Fetch dated daily bars through the intraday endpoint after the verified exchange close."""
+    lock = Lock()
+    details = live_market.schedule(day, upstox.market_timings(str(day)), upstox.market_holidays())
+    closed = {
+        exchange
+        for exchange, entry in details.items()
+        if entry["slots"]
+        and datetime.now(UTC) >= datetime.fromisoformat(entry["slots"][-1]["closes"]) + timedelta(minutes=15)
+    }
+
+    def fetch(pair):
+        symbol, item = pair
+        exchange = item["key"].split("_", 1)[0]
+        rows = []
+        if exchange in closed:
+            with lock:
+                time.sleep(0.37)
+            try:
+                payload = upstox._data(f"historical-candle/intraday/{quote(item['key'], safe='')}/days/1", token)
+                rows = upstox.daily_rows(payload, day, day)
+                if len(rows) != 1:
+                    rows = []
+            except (LookupError, ValueError, TypeError, KeyError, OverflowError):
+                pass
+        return symbol, {
+            "sector": item["sector"],
+            "status": "OK" if rows else "Unavailable",
+            "source": "verified-close Upstox intraday daily candle",
+            "invalid": 0,
+            "rows": [asdict(row) for row in rows],
+        }
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        series = dict(pool.map(fetch, spec.items()))
+    if not series["NIFTY50"]["rows"]:
+        raise LookupError("The verified close has no dated Upstox daily candle")
+    return {"begin": str(day), "end": str(day), "series": series}
+
+
+def collect_through(spec, token, begin, completed):
+    if completed != datetime.now(UTC).astimezone(TZ).date():
+        return collect(spec, token, begin, str(completed))
+    latest = collect_closed_today(spec, token, completed)
+    if begin == str(completed):
+        return latest
+    prior_end = completed - timedelta(days=1)
+    try:
+        prior = collect(spec, token, begin, str(prior_end))
+    except ValueError:
+        gap = (completed - date.fromisoformat(begin)).days
+        holidays = upstox.market_holidays()
+        if gap <= 3 and not any(
+            official_slots(completed - timedelta(days=i), holidays) for i in range(1, gap + 1)
+        ):
+            return latest
+        raise
+    return merge(prior, latest)
+
+
 def load_market(directory, frozen, completed):
     archive = load(directory / "market-base.json")
     cache = directory / "updates"
@@ -193,7 +262,9 @@ def load_market(directory, frozen, completed):
         archive = merge(archive, load(path))
     if archive["end"] < str(completed):
         begin = str(date.fromisoformat(archive["end"]) + timedelta(days=1))
-        recent = collect(frozen["request"], os.environ["QUANTENGINE_UPSTOX_ACCESS_TOKEN"], begin, str(completed))
+        recent = collect_through(
+            frozen["request"], os.environ["QUANTENGINE_UPSTOX_ACCESS_TOKEN"], begin, completed
+        )
         if recent["series"]["NIFTY50"]["rows"][-1]["date"] != str(completed):
             raise LookupError("The latest official close has not appeared in the provider feed")
         write_private(cache / f"{completed}.json", recent)
@@ -239,63 +310,67 @@ def retrain_monthly(directory, panel, target, completed, setting, market_digest)
         staged.rename(destination)
 
 
-def run(directory):
+def run(directory, journal=None, save_market=None):
     frozen = load(directory / "freeze.json")
     original = load(directory / "original.json")
     # Time windows come from the provider, never from weekdays alone.
     completed, target, cutoff = dates_for_run(datetime.now(UTC), upstox.market_holidays())
     market = load_market(directory, frozen, completed)
-    with connect(directory / "journal.sqlite3") as db:
+    if save_market:
+        save_market(directory / "updates")
+    with nullcontext(journal) if journal is not None else connect(directory / "journal.sqlite3") as db:
         settle(db, market, completed, datetime.now(UTC))
         already = db.execute("SELECT 1 FROM batches WHERE target=?", (str(target),)).fetchone()
-        if already or datetime.now(UTC) >= cutoff:
+        monthly_due = not (directory / "challengers" / str(completed)[:7]).exists()
+        if (already or datetime.now(UTC) >= cutoff) and not monthly_due:
             return monitor(db)
         prefix = load(directory / "development.json")
         panel, bars, _ = panel_from_history(merge(prefix, market))
-        sample = panel.loc[panel["date"].eq(str(completed))].sort_values("symbol")
-        matrix = sample[feature_columns(panel)].to_numpy(dtype="float32")
-        artifact = directory / "model.joblib"
-        digest = sha(artifact.read_bytes())
-        if digest != (directory / "model.sha256").read_text().strip():
-            raise ValueError("The initial frozen candidate artifact changed")
-        learner, calibrator, _ = joblib.load(artifact)
-        probabilities = CatBoostModel(learner, calibrator).predict(matrix)
-        confidence, guesses = probabilities.max(axis=1), probabilities.argmax(axis=1)
-        threshold = frozen["rules"]["selected"]
-        approved = sample["quality"].to_numpy() & (confidence >= threshold)
-        paper = sorted(np.flatnonzero(approved & (guesses == 2)), key=lambda i: (-confidence[i], i))[:3]
-        historical = partition(
-            panel.loc[panel["date"] < "2007-01-01"], 1, "legacy", "2007-01-01", "2008-12-31", final=True
-        )
-        baseline = int(np.bincount(historical.fit.y[historical.fit.known], minlength=3).argmax())
-        predictions = []
-        for i, symbol in enumerate(sample["symbol"]):
-            daily = bars[symbol].loc[str(completed)]
-            predictions.append(
-                (
-                    symbol,
-                    float(daily["close"]),
-                    int(daily["volume"]),
-                    int(guesses[i]),
-                    float(confidence[i]),
-                    baseline,
-                    int(approved[i]),
-                    int(i in paper),
-                )
-            )
-        if not predictions:
-            raise LookupError("No forecastable authorized equity candles were observed")
-        issue(db, str(completed), str(target), datetime.now(UTC), cutoff, digest, threshold, predictions)
         summary = monitor(db)
-        summary.update(
-            {
-                "last_issued_target": str(target),
-                "last_batch_forecasts": len(predictions),
-                "last_batch_accepted": int(approved.sum()),
-                "last_batch_virtual_buys": len(paper),
-            }
-        )
-        atomic_status(directory / "status.json", summary)
+        if not already and datetime.now(UTC) < cutoff:
+            sample = panel.loc[panel["date"].eq(str(completed))].sort_values("symbol")
+            matrix = sample[feature_columns(panel)].to_numpy(dtype="float32")
+            artifact = directory / "model.joblib"
+            digest = sha(artifact.read_bytes())
+            if digest != (directory / "model.sha256").read_text().strip():
+                raise ValueError("The initial frozen candidate artifact changed")
+            learner, calibrator, _ = joblib.load(artifact)
+            probabilities = CatBoostModel(learner, calibrator).predict(matrix)
+            confidence, guesses = probabilities.max(axis=1), probabilities.argmax(axis=1)
+            threshold = frozen["rules"]["selected"]
+            approved = sample["quality"].to_numpy() & (confidence >= threshold)
+            paper = sorted(np.flatnonzero(approved & (guesses == 2)), key=lambda i: (-confidence[i], i))[:3]
+            historical = partition(
+                panel.loc[panel["date"] < "2007-01-01"], 1, "legacy", "2007-01-01", "2008-12-31", final=True
+            )
+            baseline = int(np.bincount(historical.fit.y[historical.fit.known], minlength=3).argmax())
+            predictions = []
+            for i, symbol in enumerate(sample["symbol"]):
+                daily = bars[symbol].loc[str(completed)]
+                predictions.append(
+                    (
+                        symbol,
+                        float(daily["close"]),
+                        int(daily["volume"]),
+                        int(guesses[i]),
+                        float(confidence[i]),
+                        baseline,
+                        int(approved[i]),
+                        int(i in paper),
+                    )
+                )
+            if not predictions:
+                raise LookupError("No forecastable authorized equity candles were observed")
+            issue(db, str(completed), str(target), datetime.now(UTC), cutoff, digest, threshold, predictions)
+            summary = monitor(db)
+            summary.update(
+                {
+                    "last_issued_target": str(target),
+                    "last_batch_forecasts": len(predictions),
+                    "last_batch_accepted": int(approved.sum()),
+                    "last_batch_virtual_buys": len(paper),
+                }
+            )
         retrain_monthly(
             directory,
             panel,

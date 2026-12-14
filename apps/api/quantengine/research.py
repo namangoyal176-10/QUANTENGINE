@@ -507,6 +507,26 @@ def advanced_model_audit(request: Request):
     return FileResponse(path, media_type="application/json")
 
 
+@router.get("/prospective-research")
+def prospective_research(request: Request):
+    import os
+
+    import psycopg
+
+    from quantengine.shadow_metrics import read_shadow_metrics
+
+    account = account_for(request, required=True)
+    if not authorized_upstox(account):
+        raise HTTPException(403, "Prospective research is restricted to the configured data owner")
+    dsn = os.getenv("QE_RESEARCH_READER_DSN")
+    if not dsn:
+        return {"configured": False, "signal": "NO TRADE"}
+    try:
+        return {"configured": True, **read_shadow_metrics(dsn)}
+    except psycopg.Error as exc:
+        raise HTTPException(503, "Research journal temporarily unavailable") from exc
+
+
 @router.get("/predictions/{symbol}")
 def predictions(
     symbol: str,

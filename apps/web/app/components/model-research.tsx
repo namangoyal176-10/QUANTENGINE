@@ -2,6 +2,7 @@ import { cookies } from "next/headers";
 import Link from "next/link";
 import { backendHeaders, backendSettings } from "./backend";
 import { Brand } from "./brand";
+import { ProspectiveResearch, type Prospective } from "./prospective-research";
 
 type Row = {
   model: string; horizon: number; accuracy: number; baseline: number; n: number;
@@ -17,12 +18,12 @@ type Snapshot = {
 const percentages = new Intl.NumberFormat("en-IN", { style: "percent", minimumFractionDigits: 2 });
 const pct = (value: number | null) => value === null ? "—" : percentages.format(value);
 
-async function privateAudit(): Promise<Snapshot | null> {
+async function privateAudit<T>(path: string): Promise<T | null> {
   const cookie = (await cookies()).get("qe_session")?.value;
   if (!cookie || !/^[A-Za-z0-9_-]{43}$/.test(cookie)) return null;
   try {
     const { origin, secret } = backendSettings();
-    const response = await fetch(`${origin}/advanced-model-audit`, {
+    const response = await fetch(`${origin}${path}`, {
       headers: backendHeaders(new Headers({ Cookie: `qe_session=${cookie}` }), secret),
       cache: "no-store", redirect: "error", signal: AbortSignal.timeout(5000),
     });
@@ -33,7 +34,9 @@ async function privateAudit(): Promise<Snapshot | null> {
 }
 
 export async function ModelResearch() {
-  const snapshot = await privateAudit();
+  const [snapshot, prospective] = await Promise.all([
+    privateAudit<Snapshot>("/advanced-model-audit"), privateAudit<Prospective>("/prospective-research"),
+  ]);
   return <main>
     <header className="public-header"><div className="public-nav"><Brand /><Link className="button secondary" href="/methodology">Methodology</Link></div></header>
     <article className="public-article panel">
@@ -42,6 +45,7 @@ export async function ModelResearch() {
         <p>Completed {snapshot.date}. Retrospective holdout {snapshot.holdout.join(" to ")}.</p>
         <p>{snapshot.eligible} equities in the model cohort. {snapshot.broad} equities with verified daily bars in the separate broad archive. {snapshot.observations.toLocaleString("en-IN")} evaluated instrument-horizon observations.</p>
         <p>Previous five-session accuracy {pct(snapshot.previous)}. Research target {pct(snapshot.target)}.</p>
+        <ProspectiveResearch data={prospective} />
         <h2>Frozen candidate by horizon</h2>
         <Results rows={snapshot.selected} />
         <h2>All holdout comparisons</h2>

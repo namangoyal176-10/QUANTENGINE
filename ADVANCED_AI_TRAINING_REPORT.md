@@ -677,3 +677,27 @@ Threshold freeze SHA-256 08e595ec2b19b40c6a8725e34444b7475e7220b91eed7bc895f3f4d
 
 
 Verification passed with 91 Pytest checks, 7 Vitest checks, Ruff, ESLint, TypeScript, and the optimized frontend build.
+
+## Prospective cloud automation and first matured session
+
+**14 December 2026 IST.** The local private worker settled the 14 December NSE session and issued its next batch for 15 December at 15:51 IST, before the verified 09:00 IST pre-open cutoff. The frozen model and threshold were unchanged. No historical optimization was run.
+
+| Measured prospective outcome | Value |
+| --- | ---: |
+| Timely logged sessions with matured outcomes | 1 of 90 |
+| Resolved forecasts | 102 |
+| Correct / incorrect | 32 / 70 |
+| Overall accuracy | 31.37% |
+| Matched baseline accuracy | 31.37% |
+| Accepted forecasts / coverage | 0 / 0% |
+| Accepted BUY/SELL accuracy and HOLD accuracy | Unavailable |
+| Net paper P&L / fills | ₹0 / 0 |
+| Next-session forecasts awaiting outcomes | 102 |
+
+The same-day historical endpoint initially had no Nifty 50 or INFY candle. An authenticated provider probe confirmed dated daily candles through the intraday endpoint. The worker now uses this fallback after its exchange has officially closed plus 15 minutes and validates the session date. No synthetic candles or backdated batch were used.
+
+The external worker is packaged separately from Vercel. It keeps authorized inputs in private storage, records forecasts and outcomes in a protected PostgreSQL journal, exposes aggregate metrics through the owner-only API, and can train a monthly challenger without changing the prospective model. The SQL schema was exercised against a PostgreSQL WASM runtime. The test covered closed cutoffs, delayed additions to an already committed batch, UPDATE/DELETE/TRUNCATE protection, and read-only role enforcement. Tests also covered scheduled-worker overlap, same-day exchange validation, archive idempotency, and accepted-class metrics. Native PostgreSQL startup in the agent shell was blocked at shared-memory allocation. Render and cloud storage were not provisioned, so hosted cycles remain unverified.
+
+The LaunchAgent plist validated. A minimal plist containing only /usr/bin/true failed with the same launchd error 5 before any application command ran. System logs are unavailable from the sandbox, so the underlying launchd denial remains unconfirmed. [Hosting and activation steps](docs/prospective-cloud.md)
+
+Local verification passed with 95 Pytest and 7 Vitest checks, Ruff, ESLint, TypeScript and the optimized frontend build.

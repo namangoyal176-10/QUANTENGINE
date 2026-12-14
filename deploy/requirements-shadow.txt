@@ -1,0 +1,2 @@
+-r requirements-research.txt
+boto3>=1.40,<2
