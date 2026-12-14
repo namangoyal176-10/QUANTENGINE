@@ -18,6 +18,7 @@ CREATE ROLE qe_shadow_reader LOGIN;
 If preserving the original local pre-open batch, import it **before** starting the cloud job. Set `QE_RESEARCH_OWNER_DSN` in a private local shell and run from the checkout root.
 
 ```bash
+USER_STUDY_DIR="$HOME/Documents/Codex/quantengine-shadow-research"
 PYTHONPATH=. .venv/bin/python -m scripts.import_shadow_journal "$USER_STUDY_DIR/journal.sqlite3"
 ```
 

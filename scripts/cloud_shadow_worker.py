@@ -4,6 +4,7 @@ import json
 import os
 import re
 import tempfile
+from itertools import batched
 from pathlib import Path
 
 import psycopg
@@ -27,8 +28,14 @@ class Journal:
         return self.connection.execute(query.replace("?", "%s"), params)
 
     def executemany(self, query, rows):
-        with self.connection.cursor() as cursor:
-            cursor.executemany(query.replace("?", "%s"), rows)
+        header, values = query.rsplit("VALUES", 1)
+        template = values.replace("?", "%s").strip()
+        for batch in batched(rows, 256):
+            self.connection.execute(
+                header + "VALUES " + ",".join([template] * len(batch)),
+                tuple(item for row in batch for item in row),
+                prepare=False,
+            )
 
     def __enter__(self):
         scope = self.connection.transaction()
@@ -41,7 +48,7 @@ class Journal:
 
 
 def open_database(dsn):
-    db = psycopg.connect(dsn, connect_timeout=10, autocommit=True)
+    db = psycopg.connect(dsn, connect_timeout=10, autocommit=True, prepare_threshold=None)
     db.execute("SET search_path TO research_shadow, pg_catalog")
     return db
 

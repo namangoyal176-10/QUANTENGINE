@@ -5,7 +5,7 @@ import os
 import sqlite3
 from pathlib import Path
 
-from scripts.cloud_shadow_worker import LOCK, open_database
+from scripts.cloud_shadow_worker import LOCK, Journal, open_database
 
 
 def import_original(source, destination):
@@ -16,17 +16,14 @@ def import_original(source, destination):
         rows = {}
         for table in ("batches", "forecasts", "outcomes", "maturities"):
             rows[table] = source.execute(f"SELECT * FROM {table}").fetchall()
-        with destination.cursor() as cursor:
-            cursor.executemany(
-                """
-                INSERT INTO batches(target,source,issued_at,cutoff,model,threshold,imported)
-                VALUES(%s,%s,%s,%s,%s,%s,true)
-            """,
-                rows["batches"],
-            )
-            cursor.executemany("INSERT INTO forecasts VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s)", rows["forecasts"])
-            cursor.executemany("INSERT INTO outcomes VALUES(%s,%s,%s,%s,%s,%s)", rows["outcomes"])
-            cursor.executemany("INSERT INTO maturities VALUES(%s,%s)", rows["maturities"])
+        journal = Journal(destination)
+        journal.executemany(
+            "INSERT INTO batches(target,source,issued_at,cutoff,model,threshold,imported) VALUES(?,?,?,?,?,?,true)",
+            rows["batches"],
+        )
+        journal.executemany("INSERT INTO forecasts VALUES(?,?,?,?,?,?,?,?,?)", rows["forecasts"])
+        journal.executemany("INSERT INTO outcomes VALUES(?,?,?,?,?,?)", rows["outcomes"])
+        journal.executemany("INSERT INTO maturities VALUES(?,?)", rows["maturities"])
     return {table: len(items) for table, items in rows.items()}
 
 

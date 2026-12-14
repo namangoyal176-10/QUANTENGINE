@@ -94,3 +94,13 @@ def test_closed_session_fallback_requires_verified_close_and_dated_benchmark(mon
     assert len(calls) == 1 and "intraday" in calls[0]
     assert data["series"]["NIFTY50"]["rows"][0]["date"] == str(day)
     assert not data["series"]["SENSEX"]["rows"]
+
+
+def test_journal_bulk_writes_are_parameterized_and_bounded():
+    connection = MagicMock()
+    rows = [(f"symbol-{i}", i) for i in range(257)]
+    cloud.Journal(connection).executemany("INSERT INTO fixture VALUES(?,?)", iter(rows))
+    first, last = connection.execute.call_args_list
+    assert first.args[0].count("(%s,%s)") == 256
+    assert len(first.args[1]) == 512 and first.kwargs == {"prepare": False}
+    assert last.args[1] == rows[-1]
