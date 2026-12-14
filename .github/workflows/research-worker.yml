@@ -1,0 +1,28 @@
+name: Research worker image
+on:
+  pull_request:
+    paths:
+      - .github/workflows/research-worker.yml
+      - deploy/Dockerfile.research
+      - deploy/requirements-shadow.txt
+      - deploy/research-journal*.sql
+      - engines/**
+      - scripts/**
+      - apps/api/requirements*.txt
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build the private worker image
+        run: docker build --file deploy/Dockerfile.research --tag qe-research-smoke .
+      - name: Verify runtime dependencies
+        run: |
+          docker run --rm --entrypoint python qe-research-smoke -c \
+            "import boto3, catboost; from scripts.cloud_shadow_worker import Journal; print('Worker imports succeeded')"

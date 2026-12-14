@@ -511,14 +511,52 @@ test("guest demo opens, compares stocks, and keeps a separate virtual wallet", a
     await isolated.close();
   }
 
-  await page.goto("/terminal/markets");
+  await page.getByRole("button", { name: "Search symbols", exact: true }).click();
+  const search = page.getByRole("textbox", { name: "Search symbols or pages" });
+  await expect(search).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await expect(page.getByRole("dialog").getByRole("link").last()).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(search).toBeFocused();
+  await search.fill("Reliance");
+  await page.getByRole("dialog").getByRole("button", { name: /RELIANCE/ }).click();
+  await expect(page.getByRole("heading", { name: "Reliance Industries" })).toBeVisible();
   await page.getByLabel("Comparison instrument").selectOption("INFY");
   await expect(page.getByRole("rowheader", { name: "INFY", exact: true })).toBeVisible();
   await expect(page.getByRole("heading", { name: /Simulated rule signal/ })).toBeVisible();
   await page.goto("/terminal/professional");
   await expect(page.locator("[data-workspace-mode=professional]")).toBeVisible();
+  await page.goto("/terminal/strategies");
+  await page.getByRole("button", { name: "Run backtests" }).click();
+  await expect(page.getByRole("img", { name: "Strategy equity curves" })).toBeVisible({ timeout: 15000 });
+  await page.goto("/terminal/risk");
+  await expect(page.getByRole("heading", { level: 1, name: /Portfolio/ })).toBeVisible();
   await page.getByRole("button", { name: "Exit demo and create account" }).click();
   await expect(page).toHaveURL(/\/register$/);
   await expect(page.getByRole("button", { name: "Explore Live Demo" })).toBeVisible();
   expect((await page.request.get("/api/auth/me")).status()).toBe(401);
+});
+
+test("guest start reports an upstream failure and recovers on retry", async ({ page }) => {
+  await page.goto("/");
+  const endpoint = "**/api/auth/demo";
+  await page.route(endpoint, route => route.fulfill({ status: 502, json: { detail: "The research service is unavailable. Please try again." } }));
+  const start = page.getByRole("button", { name: "Explore Live Demo" });
+  await start.click();
+  await expect(page.getByRole("alert").filter({ hasText: "Please try again" })).toBeVisible();
+  await expect(start).toBeEnabled();
+  await page.unroute(endpoint);
+  await start.click();
+  await expect(page.getByText("Demo Mode", { exact: true })).toBeVisible();
+});
+
+test("workspace names and catalogue search treat special characters as text", async ({ page }) => {
+  const name = "QA <sample> O'Neil & Co.";
+  await createWorkspace(page, "beginner", undefined, name);
+  await expect(page.getByRole("heading", { name: `Welcome, ${name}` })).toBeVisible();
+  await expect(page.locator("sample")).toHaveCount(0);
+  const query = new URLSearchParams({ q: "O'Neil <sample> & Co." });
+  const result = await page.request.get(`/api/market-data/catalogue?${query}`);
+  expect(result.ok()).toBe(true);
+  expect((await result.json()).items).toEqual([]);
 });

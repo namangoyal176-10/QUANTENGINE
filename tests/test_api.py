@@ -816,3 +816,55 @@ def test_public_news_uses_dated_archive_on_provider_failure(monkeypatch):
     assert "saved_at" not in result
     assert result["items"]
     assert all(row["url"].startswith("https://www.rbi.org.in/") and row["as_of"] for row in result["items"])
+
+
+def test_guest_rate_limit_has_a_retry_hint(app):
+    with TestClient(app, headers=HEADERS) as client:
+        for _ in range(8):
+            assert client.post("/auth/demo").status_code == 201
+            assert client.post("/auth/logout").status_code == 204
+        blocked = client.post("/auth/demo")
+        assert blocked.status_code == 429
+        assert 1 <= int(blocked.headers["retry-after"]) <= 3600
+
+
+def test_measured_prediction_audit_is_owner_only(app, monkeypatch):
+    with (
+        TestClient(app, headers=HEADERS) as owner,
+        TestClient(app, headers=HEADERS) as other,
+        TestClient(app, headers=HEADERS) as guest,
+    ):
+        assert guest.get("/prediction-audit").status_code == 401
+        register(owner, "audit-owner")
+        register(other, "audit-other")
+        monkeypatch.setenv("QUANTENGINE_UPSTOX_OWNER_ID", owner.get("/auth/me").json()["workspace_id"])
+        monkeypatch.setenv("QUANTENGINE_UPSTOX_ACCESS_TOKEN", "private-provider-test-fixture")
+        assert other.get("/prediction-audit").status_code == 403
+        assert guest.post("/auth/demo").status_code == 201
+        assert guest.get("/prediction-audit").status_code == 403
+        audit = owner.get("/prediction-audit")
+        assert audit.status_code == 200
+        assert audit.headers["cache-control"] == "no-store"
+        assert audit.json()["stocks"] >= 20
+        assert len(audit.json()["rows"]) == 9
+
+
+def test_advanced_research_snapshot_requires_configured_owner(app, monkeypatch):
+    with (
+        TestClient(app, headers=HEADERS) as owner,
+        TestClient(app, headers=HEADERS) as other,
+        TestClient(app, headers=HEADERS) as guest,
+    ):
+        assert guest.get("/advanced-model-audit").status_code == 401
+        register(owner, "advanced-owner")
+        register(other, "advanced-other")
+        monkeypatch.setenv("QUANTENGINE_UPSTOX_OWNER_ID", owner.get("/auth/me").json()["workspace_id"])
+        monkeypatch.setenv("QUANTENGINE_UPSTOX_ACCESS_TOKEN", "private-provider-test-fixture")
+        assert guest.post("/auth/demo").status_code == 201
+        assert guest.get("/advanced-model-audit").status_code == 403
+        assert other.get("/advanced-model-audit").status_code == 403
+        snapshot = owner.get("/advanced-model-audit")
+        assert snapshot.status_code == 200
+        assert snapshot.headers["cache-control"] == "no-store"
+        assert len(snapshot.json()["selected"]) == 3
+        assert all(not row["approved"] for row in snapshot.json()["selected"])

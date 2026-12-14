@@ -36,9 +36,12 @@ async function proxy(request: Request, { params }: { params: Promise<{ path: str
     }
     for (const cookie of response.headers.getSetCookie()) outgoing.append("Set-Cookie", cookie);
     return new Response(response.body, { status: response.status, headers: outgoing });
-  } catch {
-    return Response.json({ detail: "The research service is unavailable. Please try again." }, {
-      status: 502, headers: { "Cache-Control": "private, no-store" },
+  } catch (error) {
+    const timeout = error instanceof DOMException && error.name === "TimeoutError";
+    return Response.json({ detail: timeout
+      ? "The research service timed out. Please try again."
+      : "The research service is unavailable. Please try again." }, {
+      status: timeout ? 504 : 502, headers: { "Cache-Control": "private, no-store" },
     });
   }
 }

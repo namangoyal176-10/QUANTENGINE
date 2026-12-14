@@ -129,40 +129,10 @@ def holdout_policy(rows, guesses, holdout_index, horizon):
     return {"trades": count, "net_return": multiplier - 1 if count else None, "cost_bps_per_side": 15}
 
 
-@lru_cache(maxsize=48)
-def evaluate(rows, horizon, dataset_version, kind, algorithm="logistic", benchmark=(), sector=()):
-    threshold = 0.004 * np.sqrt(horizon)
-    model_version = f"{algorithm}-purged-v3"
-    status = "INSUFFICIENT PREDICTIVE EVIDENCE"
-    result = {
-        "status": status,
-        "probabilities": None,
-        "horizon": horizon,
-        "as_of": rows[-1].date,
-        "dataset_version": dataset_version,
-        "version": model_version,
-        "algorithm": algorithm,
-        "threshold_return": float(threshold),
-        "validation": None,
-    }
-    if len(rows) < 450:
-        return {**result, "reason": "The baseline needs at least 450 daily candles"}
-    x, regimes = feature_matrix(rows, benchmark, sector)
-    labels = []
-    for i in range(WARMUP, len(rows) - horizon):
-        future = rows[i + horizon].close / rows[i].close - 1
-        labels.append(2 if future > threshold else 0 if future < -threshold else 1)
-    y = np.asarray(labels)
-    n = len(y)
-    splits = [int(n * fraction) for fraction in (0.48, 0.58, 0.68, 0.78)]
-    holdout_start = splits[-1]
-    classes = np.arange(3)
-
+def model_components(algorithm):
+    """Return the production estimator factory and its calibration scores."""
     if algorithm == "xgboost":
-        try:
-            from xgboost import XGBClassifier
-        except (ImportError, OSError, ValueError):
-            return {**result, "reason": "XGBoost is unavailable. Check the installation and OpenMP runtime."}
+        from xgboost import XGBClassifier
 
         def make_model():
             return XGBClassifier(
@@ -178,10 +148,7 @@ def evaluate(rows, horizon, dataset_version, kind, algorithm="logistic", benchma
         def scores(model, values):
             return model.predict(values, output_margin=True)
     elif algorithm == "lightgbm":
-        try:
-            from lightgbm import LGBMClassifier
-        except (ImportError, OSError, ValueError):
-            return {**result, "reason": "LightGBM is unavailable. Check the installation and OpenMP runtime."}
+        from lightgbm import LGBMClassifier
 
         def make_model():
             return LGBMClassifier(
@@ -209,16 +176,60 @@ def evaluate(rows, horizon, dataset_version, kind, algorithm="logistic", benchma
         def scores(model, values):
             return model.decision_function(values)
 
+    return make_model, scores
+
+
+def fit_calibrated(x, y, horizon, train_end, calibration_end, make_model, scores):
+    train_stop = train_end - horizon - 1
+    calibration_stop = calibration_end - horizon - 1
+    if len(set(y[:train_stop])) < 3 or len(set(y[train_end:calibration_stop])) < 3:
+        return None
+    model = make_model()
+    model.fit(x[:train_stop], y[:train_stop])
+    calibration_scores = scores(model, x[train_end:calibration_stop])
+    calibrator = LogisticRegression(max_iter=300).fit(calibration_scores, y[train_end:calibration_stop])
+    return model, calibrator
+
+
+def outcome_labels(rows, horizon):
+    threshold = 0.004 * np.sqrt(horizon)
+    returns = np.asarray([rows[i + horizon].close / rows[i].close - 1 for i in range(WARMUP, len(rows) - horizon)])
+    return np.where(returns > threshold, 2, np.where(returns < -threshold, 0, 1))
+
+
+@lru_cache(maxsize=48)
+def evaluate(rows, horizon, dataset_version, kind, algorithm="logistic", benchmark=(), sector=()):
+    threshold = 0.004 * np.sqrt(horizon)
+    model_version = f"{algorithm}-purged-v3"
+    status = "INSUFFICIENT PREDICTIVE EVIDENCE"
+    result = {
+        "status": status,
+        "probabilities": None,
+        "horizon": horizon,
+        "as_of": rows[-1].date,
+        "dataset_version": dataset_version,
+        "version": model_version,
+        "algorithm": algorithm,
+        "threshold_return": float(threshold),
+        "validation": None,
+    }
+    if len(rows) < 450:
+        return {**result, "reason": "The baseline needs at least 450 daily candles"}
+    x, regimes = feature_matrix(rows, benchmark, sector)
+    y = outcome_labels(rows, horizon)
+    n = len(y)
+    splits = [int(n * fraction) for fraction in (0.48, 0.58, 0.68, 0.78)]
+    holdout_start = splits[-1]
+    classes = np.arange(3)
+
+    try:
+        make_model, scores = model_components(algorithm)
+    except (ImportError, OSError, ValueError):
+        library = {"xgboost": "XGBoost", "lightgbm": "LightGBM"}.get(algorithm, algorithm)
+        return {**result, "reason": f"{library} is unavailable. Check the installation and OpenMP runtime."}
+
     def fit(train_end, calibration_end):
-        train_stop = train_end - horizon - 1
-        calibration_stop = calibration_end - horizon - 1
-        if len(set(y[:train_stop])) < 3 or len(set(y[train_end:calibration_stop])) < 3:
-            return None
-        model = make_model()
-        model.fit(x[:train_stop], y[:train_stop])
-        calibration_scores = scores(model, x[train_end:calibration_stop])
-        calibrator = LogisticRegression(max_iter=300).fit(calibration_scores, y[train_end:calibration_stop])
-        return model, calibrator
+        return fit_calibrated(x, y, horizon, train_end, calibration_end, make_model, scores)
 
     walk_forward = []
     for train_end, calibration_end, test_end in (

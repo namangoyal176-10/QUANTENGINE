@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useState, type FormEvent } from "react";
+import { useState, type FormEvent, type ReactNode } from "react";
 
 import { api, inr, pct } from "./api";
 import { Brand } from "./brand";
@@ -25,7 +25,7 @@ const topics = [
 ];
 
 type Result = { quantity: number; potential_profit: string; planned_loss: string; expectancy: string | null; break_even_probability: string | null };
-export function Methodology({ signedIn }: { signedIn: boolean }) {
+export function Methodology({ signedIn, children }: { signedIn: boolean; children?: ReactNode }) {
   const [advanced, setAdvanced] = useState(false);
   const [risk, setRisk] = useState("1");
   const [result, setResult] = useState<Result>();
@@ -43,6 +43,7 @@ export function Methodology({ signedIn }: { signedIn: boolean }) {
     <article className="public-article panel"><div className="row"><h1>Research methodology</h1>
       <div className="segments"><button className={!advanced ? "selected" : ""} onClick={() => setAdvanced(false)}>Beginner</button>
         <button className={advanced ? "selected" : ""} onClick={() => setAdvanced(true)}>Advanced</button></div></div>
+    {children}
     {topics.map(([heading, basic, detail]) => <details key={heading}><summary>{heading}</summary><p>{basic}</p>{advanced && <p>{detail}</p>}</details>)}
     <section className="panel inset top-gap"><h2>Worked example</h2><p>Hypothetical entry ₹500, target ₹530, stop ₹485 and ₹2 round-trip cost per share. The example assigns 55% to the target and 45% to the stop.</p>
       {signedIn ? <form className="controls" onSubmit={calculate}><label>Planned risk budget (%)<input type="number" min=".01" max="100" step=".01" required value={risk} onChange={event => setRisk(event.target.value)} /></label>

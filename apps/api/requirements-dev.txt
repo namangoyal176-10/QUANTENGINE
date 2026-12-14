@@ -3,3 +3,6 @@ pytest==9.2.0
 hypothesis==6.170.39
 ruff==0.17.6
 pip-audit>=2.9,<3
+coverage==7.18.0
+# Used by causal feature and research policy regression tests.
+pandas==3.1.2

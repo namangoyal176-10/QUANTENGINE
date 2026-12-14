@@ -184,3 +184,7 @@ Private news uses the same Analytics Token for Upstox's instrument-news endpoint
 The daily outlook uses completed candles and identifies observed index trends, volatility, sample breadth, sector strength and conditions for avoiding trades. Rule matches are research candidates subject to independent forward verification. Market Replay can simulate orders at the next revealed open using a frozen private Upstox or authorized CSV window and a separate ₹1,00,000 virtual balance. The standard paper ledger and simulated exchange continue to use labeled synthetic execution. Real-money execution remains disabled.
 
 [Upstox News API](https://upstox.com/developer/api-documentation/get-news/) · [RBI RSS](https://rbi.org.in/Scripts/rss.aspx)
+
+### Prospective research automation
+
+The private CatBoost shadow study uses a dedicated append-only PostgreSQL journal in cloud mode. The worker collects authorized closed-session candles, records timestamped forecasts before the next opening cutoff, settles outcomes, and versions monthly challengers without promotion. The owner-only research page shows resolved accuracy, matched baselines, coverage, and virtual P&L. Follow the [cloud worker and Vercel preview setup](docs/prospective-cloud.md).
