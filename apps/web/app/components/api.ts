@@ -5,12 +5,20 @@ export class ApiError extends Error {
 }
 
 export async function api<T>(path: string, method = "GET", body?: unknown): Promise<T> {
-  const response = await fetch(`/api${path}`, {
-    method,
-    headers: { "Content-Type": "application/json", "X-Quantengine-Request": "1" },
-    body: body === undefined ? undefined : JSON.stringify(body),
-    cache: "no-store",
-  });
+  const readsWithoutTraining = method === "GET" && !path.startsWith("/predictions/");
+  const timeout = AbortSignal.timeout(path.startsWith("/auth/") ? 17_000 : readsWithoutTraining ? 32_000 : 115_000);
+  let response: Response;
+  try {
+    response = await fetch(`/api${path}`, {
+      method,
+      headers: { "Content-Type": "application/json", "X-Quantengine-Request": "1" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+      cache: "no-store", signal: timeout,
+    });
+  } catch {
+    if (timeout.aborted) throw new ApiError(504, "The request took too long. Please try again.");
+    throw new ApiError(502, "Could not reach QuantEngine. Check your connection and try again.");
+  }
   if (response.status === 204) return undefined as T;
   const type = response.headers.get("content-type") ?? "";
   if (!type.includes("application/json")) throw new ApiError(response.status, "The research service is unavailable.");

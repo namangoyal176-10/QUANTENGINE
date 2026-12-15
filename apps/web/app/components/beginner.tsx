@@ -31,11 +31,11 @@ export function GettingStarted() {
 }
 
 export function BeginnerDashboard({ name, mode, openSearch, switchToDemo }: {
-  name: string; mode: string; openSearch: () => void; switchToDemo: () => void;
+  name: string; mode?: string; openSearch: () => void; switchToDemo: () => void;
 }) {
   const academy = useQuery({ queryKey: ["academy"], queryFn: () => api<Curriculum>("/academy") });
   const wallet = useQuery({ queryKey: ["paper"], queryFn: () => api<Wallet>("/paper") });
-  const market = useQuery({ queryKey: ["stock", "NIFTY50", mode, 20], queryFn: () => api<Stock>(`/stocks/NIFTY50?mode=${mode}&limit=20`) });
+  const market = useQuery({ queryKey: ["stock", "NIFTY50", mode, 20], enabled: Boolean(mode), queryFn: () => api<Stock>(`/stocks/NIFTY50?mode=${mode}&limit=20`) });
   const lessons = academy.data?.lessons ?? [];
   const completed = lessons.filter(lesson => academy.data?.progress[lesson.id]?.passed).length;
   const next = lessons.find(lesson => !academy.data?.progress[lesson.id]?.passed);
@@ -50,7 +50,7 @@ export function BeginnerDashboard({ name, mode, openSearch, switchToDemo }: {
           <span className="study-icon"><BookOpen size={22} /></span>
           <div><h2>Your learning roadmap</h2><p className="muted">Complete a lesson and pass its quiz to mark it done.</p></div>
         </div>
-        <Load pending={academy.isPending} error={academy.error} />
+        <Load pending={academy.isPending} error={academy.error} retry={() => void academy.refetch()} />
         {academy.data && <><div className="progress-row"><progress value={completed} max={Math.max(1, lessons.length)} aria-label="Lessons completed" /><span>{completed} of {lessons.length} passed</span></div>
           <div className="roadmap-list">{lessons.map((lesson, index) => {
             const passed = academy.data?.progress[lesson.id]?.passed;
@@ -65,7 +65,7 @@ export function BeginnerDashboard({ name, mode, openSearch, switchToDemo }: {
       <div className="stack">
         <section className="panel inset study-card">
           <WalletIcon size={23} /><h2>Your practice wallet</h2>
-          <Load pending={wallet.isPending} error={wallet.error} />
+          <Load pending={wallet.isPending} error={wallet.error} retry={() => void wallet.refetch()} />
           {wallet.data && <><strong className="beginner-balance">{inr(wallet.data.available_cash)}</strong><p className="muted">Virtual cash available from a starting balance of {inr(wallet.data.starting_cash)}.</p>
             <p className="muted">{wallet.data.holdings.length} {wallet.data.holdings.length === 1 ? "position" : "positions"} · Portfolio value {inr(wallet.data.equity)}</p></>}
           <div className="choice-row"><Link className="button secondary" href="/terminal/paper">Practice a trade</Link><Link className="text-link" href="/terminal/journal">Trading journal <ArrowRight size={15} /></Link></div>
@@ -76,8 +76,8 @@ export function BeginnerDashboard({ name, mode, openSearch, switchToDemo }: {
     </div>
     <section className="panel top-gap"><div className="block-heading"><div><h2>Market overview</h2><p>Nifty 50 tracks a group of large companies listed in India.</p></div>
       <div className="choice-row"><button type="button" className="button secondary" onClick={openSearch}>Find a company</button><Link className="text-link" href="/terminal/market-data">Company catalogue <ArrowRight size={15} /></Link></div></div>
-      <Load pending={market.isPending} />
-      {market.error && <MarketDataRecovery error={market.error.message} switchToDemo={switchToDemo} />}
+      <Load pending={market.isLoading} />
+      {market.error && <MarketDataRecovery error={market.error.message} retry={() => void market.refetch()} switchToDemo={switchToDemo} />}
       {stock && <><div className="quote-line"><div><strong>{inr(stock.close)}</strong> <span className={stock.change < 0 ? "negative" : "positive"}>{pct(stock.change)} on the last recorded session</span></div><span className="pill">{stock.data.kind}</span></div>
         <MarketChart candles={stock.candles} height={235} simple label="Nifty 50 beginner price chart" /><div className="chart-footer"><span>{stock.data.source}</span><span>As of {stock.data.as_of}</span></div></>}
     </section>

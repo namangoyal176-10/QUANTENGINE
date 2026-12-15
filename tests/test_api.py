@@ -495,7 +495,7 @@ def test_verification_blocks_login_and_uses_single_use_links(app, resend_message
         payload = {"token": email_token(resend_messages[-1], "verify-email")}
         assert client.post("/auth/verification/confirm", json=payload).status_code == 204
         assert client.post("/auth/verification/confirm", json=payload).status_code == 400
-        assert client.post("/auth/login", json=credentials).json()["profile"]["onboarding_required"]
+        assert client.post("/auth/login", json=credentials).json()["profile"]["mode"] == "beginner"
 
 
 def test_password_change_and_strategy_ownership(app):
@@ -552,7 +552,7 @@ def test_optional_oauth_state_is_bound_to_browser_and_consumed_once(app, monkeyp
             == "/login?oauth_error=invalid"
         )
         response = client.get(callback, headers={"Cookie": f"qe_oauth_google={flow_cookie}"})
-        assert response.headers["location"] == "/onboarding"
+        assert response.headers["location"] == "/terminal/beginner"
         session = client.get("/auth/me").json()
         assert session["email"] == "social@example.com" and not session["password_enabled"]
         assert (
@@ -749,42 +749,40 @@ def test_restricted_demo_requires_operator_provisioned_account(app, monkeypatch)
         assert browser.get("/paper").status_code == 401
 
 
-def test_guest_demo_isolates_orders_and_expires(app):
+def test_anonymous_and_existing_guest_sessions_cannot_access_workspace(app):
     from quantengine.db import Account, LoginSession
 
-    with TestClient(app, headers=HEADERS) as a, TestClient(app, headers=HEADERS) as b:
-        guest = a.post("/auth/demo")
-        assert guest.status_code == 201
-        assert guest.json()["demo"] is True and guest.json()["email"] is None
-        assert guest.json()["admin"] is False
-        assert "Max-Age=7200" in guest.headers["set-cookie"]
-        a_id = guest.json()["workspace_id"]
-        assert a.post("/auth/demo").json()["workspace_id"] == a_id
-        assert b.post("/auth/demo").json()["workspace_id"] != a_id
-        order = {"symbol": "INFY", "shares": 1, "side": "buy", "key": str(uuid4())}
-        assert a.post("/paper/orders", json=order).status_code == 200
-        assert a.get("/paper").json()["holdings"][0]["symbol"] == "INFY"
-        assert b.get("/paper").json()["holdings"] == []
-        assert a.get("/stocks/INFY?mode=historical").status_code == 403
-        assert a.get("/stocks/INFY?mode=upstox").status_code in (403, 503)
-        assert a.post("/market-data/catalogue/refresh").status_code == 403
-        assert a.put("/market-data/preference", json={"source": "historical"}).status_code == 403
-        stock = a.get("/stocks/INFY").json()
-        assert stock["practice_signal"]["direction"] in ("Buy", "Sell", "Hold")
-        assert stock["data"]["kind"] == "synthetic"
-        assert a.put("/auth/mode", json={"mode": "professional"}).json()["profile"]["mode"] == "professional"
-        token = b.cookies.get("qe_session")
-        with transaction(app.state.engine, write=True) as db:
-            session = db.get(LoginSession, auth.digest(token))
-            b_id = session.account_id
-            session.expires = auth.timestamp() - 1
-        assert b.get("/auth/me").status_code == 401
-        assert b.post("/auth/demo").status_code == 201
+    token = "x" * 43
+    with transaction(app.state.engine, write=True) as db:
+        db.add(
+            Account(id="expired-guest-feature", demo=True, profile={"guest_workspace": True, "mode": "beginner"})
+        )
+        db.flush()
+        db.add(
+            LoginSession(
+                token=auth.digest(token), account_id="expired-guest-feature", expires=auth.timestamp() + 300
+            )
+        )
+    with TestClient(app, headers=HEADERS) as client:
+        paths = (
+            "/auth/me",
+            "/markets",
+            "/paper",
+            "/watchlist",
+            "/academy",
+            "/live-market",
+            "/market-data/catalogue",
+        )
+        assert client.post("/auth/demo").status_code == 404
+        for path in paths:
+            assert client.get(path).status_code == 401
+        client.cookies.set("qe_session", token)
+        for path in paths:
+            assert client.get(path).status_code == 401
+        assert client.put("/auth/mode", json={"mode": "professional"}).status_code == 401
+        assert client.post("/auth/logout").status_code == 204
         with transaction(app.state.engine) as db:
-            assert db.get(Account, b_id) is None
-        assert a.post("/auth/logout").status_code == 204
-        with transaction(app.state.engine) as db:
-            assert db.get(Account, a_id) is None
+            assert db.get(LoginSession, auth.digest(token)) is None
 
 
 def test_rbi_press_links_use_https_and_ignore_non_rbi_links():
@@ -816,3 +814,80 @@ def test_public_news_uses_dated_archive_on_provider_failure(monkeypatch):
     assert "saved_at" not in result
     assert result["items"]
     assert all(row["url"].startswith("https://www.rbi.org.in/") and row["as_of"] for row in result["items"])
+
+
+def test_oauth_signup_keeps_existing_password_login_and_blocks_password_registration(app, monkeypatch):
+    from urllib.parse import parse_qs, urlsplit
+
+    from quantengine import oauth
+
+    with TestClient(app, headers=HEADERS, follow_redirects=False) as client:
+        register(client, "existing-password")
+        client.post("/auth/logout")
+        monkeypatch.setenv("QUANTENGINE_OAUTH_ONLY_SIGNUP", "1")
+        monkeypatch.setenv("QUANTENGINE_GITHUB_CLIENT_ID", "fixture-client")
+        monkeypatch.setenv("QUANTENGINE_GITHUB_CLIENT_SECRET", "fixture-secret")
+        monkeypatch.setenv("QUANTENGINE_PUBLIC_ORIGIN", "http://localhost:3000")
+        monkeypatch.delenv("QUANTENGINE_RESEND_API_KEY", raising=False)
+        options = client.get("/auth/integrations").json()
+        assert options["oauth_only_signup"] and options["github"] and not options["password_reset"]
+        new_password = {"email": "pass@example.com", "password": PASSWORD, "name": "Pass", "accepted_terms": True}
+        assert client.post("/auth/register", json=new_password).status_code == 403
+        assert (
+            client.post("/auth/password/request", json={"email": "existing-password@example.com"}).status_code
+            == 503
+        )
+        credentials = {"email": "existing-password@example.com", "password": PASSWORD}
+        assert client.post("/auth/login", json=credentials).status_code == 200
+        assert client.post("/auth/logout").status_code == 204
+
+        def complete(accepted=True):
+            path = "/auth/oauth/github/start" + ("?accepted_terms=true" if accepted else "")
+            response = client.get(path)
+            state = parse_qs(urlsplit(response.headers["location"]).query)["state"][0]
+            cookie = client.cookies.get("qe_oauth_github")
+            return client.get(
+                f"/auth/oauth/github/callback?code=fixture&state={state}",
+                headers={"Cookie": f"qe_oauth_github={cookie}"},
+            )
+
+        monkeypatch.setattr(oauth, "verified_identity", lambda *_: ("existing", credentials["email"], "Existing"))
+        assert complete().headers["location"] == "/login?oauth_error=existing"
+        assert client.get("/paper").status_code == 401
+
+        monkeypatch.setattr(oauth, "verified_identity", lambda *_: ("new", "provider@example.com", "Provider"))
+        assert complete(accepted=False).headers["location"] == "/login?oauth_error=register"
+        assert complete().headers["location"] == "/terminal/beginner"
+        profile = client.get("/auth/me").json()
+        assert profile["email"] == "provider@example.com" and not profile["password_enabled"]
+        assert client.get("/paper").status_code == 200
+        assert client.post("/auth/logout").status_code == 204
+        assert client.get("/paper").status_code == 401
+        assert complete(accepted=False).headers["location"] == "/terminal/beginner"
+        assert client.get("/auth/me").json()["workspace_id"] == profile["workspace_id"]
+
+
+def test_oauth_only_production_requires_provider_credentials(monkeypatch):
+    from types import SimpleNamespace
+
+    database = SimpleNamespace(dialect=SimpleNamespace(name="postgresql"))
+    origin = "https://workspace.example.com"
+    for key, value in {
+        "DEPLOYMENT": "production",
+        "OAUTH_ONLY_SIGNUP": "1",
+        "PUBLIC_ORIGIN": origin,
+        "ORIGINS": origin,
+        "SECURE_COOKIE": "1",
+        "PROXY_SECRET": "test-proxy-secret-that-is-at-least-32-characters",
+    }.items():
+        monkeypatch.setenv(f"QUANTENGINE_{key}", value)
+    for key in ("RESTRICTED_DEMO", "GOOGLE_CLIENT_ID", "GITHUB_CLIENT_ID", "RESEND_API_KEY"):
+        monkeypatch.delenv(f"QUANTENGINE_{key}", raising=False)
+    with pytest.raises(RuntimeError, match="requires a configured OAuth client"):
+        create_app(database)
+    monkeypatch.setenv("QUANTENGINE_GITHUB_CLIENT_ID", "fixture-client")
+    monkeypatch.setenv("QUANTENGINE_GITHUB_CLIENT_SECRET", "fixture-secret")
+    assert create_app(database).state.engine is database
+    monkeypatch.delenv("QUANTENGINE_OAUTH_ONLY_SIGNUP")
+    with pytest.raises(RuntimeError, match="Production email requires"):
+        create_app(database)

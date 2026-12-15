@@ -46,7 +46,7 @@ Configure authorized Upstox credentials on the API and the worker, using the sam
 ## 5. Verify the hosted site
 
 - Open the deployed frontend and its `/api/health` path. Check that a direct request to the Render application's `/auth/integrations` endpoint is rejected outside the gateway.
-- Register a throwaway account. Open the verification email on a phone. Check that the link uses the Vercel HTTPS origin, then sign in and complete onboarding.
+- Register a throwaway account. Open the verification email on a phone. Check that the link uses the Vercel HTTPS origin, then sign in and confirm the dashboard opens.
 - Test forgot password, one-use reset, password change, login with the replacement password and rejection of the prior password. Check session persistence after a reload, session revocation after reset, and an authenticated API call. Repeat on a physical iPhone and Android phone before inviting users.
 - Check the research, prediction and paper-trading pages. Confirm the optional market worker is alive and licensed market data stays restricted to the configured owner. Check model response times against your Vercel Function duration and backend capacity. [Vercel Function duration](https://vercel.com/docs/functions/configuring-functions/duration)
 
@@ -54,6 +54,36 @@ Local development still supports loopback URLs. These links work on the same dev
 
 ### Restricted demo while email is unavailable
 
-Set `QUANTENGINE_RESTRICTED_DEMO=1` on the API to disable public registration, social sign-in, password recovery and email verification. The API still requires PostgreSQL, a shared gateway secret, secure cookies and the canonical HTTPS frontend origin. Password sign-in is limited to operator-provisioned accounts with `restricted_demo_access: true` in their server-side profile. Visitors can start a separate two-hour guest workspace with simulated prices and no access to authorized data. Use a dedicated demo database and keep its credentials private.
+Set `QUANTENGINE_RESTRICTED_DEMO=1` on the API to disable public registration, social sign-in, password recovery and email verification. The API still requires PostgreSQL, a shared gateway secret, secure cookies and the canonical HTTPS frontend origin. Password sign-in is limited to operator-provisioned accounts with `restricted_demo_access: true` in their server-side profile. The dashboard also requires a provisioned account in this mode. Previously issued anonymous cookies are rejected. Keep credentials private and preserve the existing database and account IDs during the release.
 
 Once the Resend sender is verified, configure the full production email settings and remove `QUANTENGINE_RESTRICTED_DEMO` to reopen registration and email workflows.
+
+
+### Releasing compulsory authentication
+
+Deploy the FastAPI and Vercel revisions from the same approved branch. Choose either verified Resend email or a configured OAuth provider for public signup. Set `QUANTENGINE_PUBLIC_ORIGIN` to the canonical Vercel HTTPS origin and include it in `QUANTENGINE_ORIGINS`. Clear `QUANTENGINE_RESTRICTED_DEMO` when the chosen sign-in and recovery workflows are ready to verify. Keep the same gateway secret on Render and Vercel and retain `QUANTENGINE_SECURE_COOKIE=1` on Render. This release uses the existing database schema.
+
+Before promoting, check that signed-out dashboard navigation redirects to login, protected API calls return 401, and old anonymous sessions cannot read the workspace. With a test account, sign in, reload the dashboard, verify signup and password recovery if enabled, and confirm the paper portfolio survives logout and sign-in. Authenticate the Render CLI to inspect service startup and request logs when recording cold and warm timings.
+
+
+### Public signup with GitHub
+
+Register an OAuth app in GitHub **Settings → Developer settings → OAuth apps**. Set the homepage to `https://quantengine-sable.vercel.app` and the production callback to `https://quantengine-sable.vercel.app/api/auth/oauth/github/callback`. Device Flow is unnecessary. For a separate test client, use `http://127.0.0.1:3130/api/auth/oauth/github/callback` and set the API's public origin and allowed origin to `http://127.0.0.1:3130`. [GitHub OAuth app setup](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/creating-an-oauth-app)
+
+| Render variable | Value |
+| --- | --- |
+| `QUANTENGINE_OAUTH_ONLY_SIGNUP` | `1` |
+| `QUANTENGINE_GITHUB_CLIENT_ID` | Production GitHub OAuth client ID |
+| `QUANTENGINE_GITHUB_CLIENT_SECRET` | Production GitHub OAuth client secret |
+| `QUANTENGINE_PUBLIC_ORIGIN` | `https://quantengine-sable.vercel.app` |
+| `QUANTENGINE_ORIGINS` | Include `https://quantengine-sable.vercel.app` |
+| `QUANTENGINE_SECURE_COOKIE` | `1` |
+| `QUANTENGINE_RESTRICTED_DEMO` | Remove or set to `0` when ready to open signup |
+
+Keep the OAuth secret on Render or in a git-ignored backend development environment. Vercel keeps only the existing server-side gateway configuration. With provider signup enabled, new accounts use a verified provider identity. GitHub handles account recovery for its users. Existing password accounts keep their original sign-in, and password-reset email continues to require a configured sender. A provider account with a matching email does not inherit an existing QuantEngine account.
+
+To use Google instead, keep the signup flag and configure `QUANTENGINE_GOOGLE_CLIENT_ID` and `QUANTENGINE_GOOGLE_CLIENT_SECRET` in Render. Register the exact callback `https://quantengine-sable.vercel.app/api/auth/oauth/google/callback`. Use only `openid email profile` and confirm Google accepts the site's branding and authorized domain before choosing it for a public launch. [Google Auth Platform requirements](https://developers.google.com/identity/verification/authentication-policy-compliance)
+
+### Public signup with email and password
+
+Verify an owned sending domain in Resend using its DNS records. Set `QUANTENGINE_RESEND_FROM` to a sender on that domain and store a scoped sending key as `QUANTENGINE_RESEND_API_KEY` on Render. Use the same public origin, allowed origins and secure-cookie settings above. Remove or set both signup-mode flags to `0` once the backend is ready for verification. Test with a controlled mailbox through the real provider, verify the HTTPS verification and reset links, and test that the reset link expires and cannot be used again. The `onboarding@resend.dev` test address is limited to the Resend owner's mailbox. [Resend test sender](https://resend.com/docs/knowledge-base/403-error-resend-dev-domain)

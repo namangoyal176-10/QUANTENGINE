@@ -196,7 +196,7 @@ def complete(provider: Provider, request: Request, background: BackgroundTasks, 
             if not account or account.demo:
                 return authorization_error("invalid")
             mode = "professional" if account.profile.get("mode") == "professional" else "beginner"
-            target = "/onboarding" if account.profile.get("onboarding_required") else f"/terminal/{mode}"
+            target = f"/terminal/{mode}"
             response = RedirectResponse(target, status_code=303)
             replace_session(db, request, response, account)
     except (httpx.HTTPError, IntegrityError, KeyError, StopIteration, TypeError, ValidationError, ValueError):

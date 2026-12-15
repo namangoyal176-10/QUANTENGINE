@@ -14,15 +14,13 @@ async function capture(page: Page, name: string) {
 async function createWorkspace(page: Page, mode: "beginner" | "professional" = "professional", credentials = {
   email: `workspace-${randomUUID()}@example.com`, password: "Browser-test-workspace!42",
 }, name = "Test analyst") {
-  await page.goto("/register");
+  await page.goto(`/register?mode=${mode}`);
   await page.getByLabel("Full name").fill(name);
   await page.getByLabel("Email address", { exact: true }).fill(credentials.email);
   await page.getByLabel("Password", { exact: true }).fill(credentials.password);
   await page.getByLabel("Confirm password", { exact: true }).fill(credentials.password);
   await page.getByRole("checkbox", { name: "I accept the terms and privacy policy" }).check();
   await page.getByRole("button", { name: "Create account" }).click();
-  await expect(page.getByRole("heading", { name: "Choose your workspace" })).toBeVisible();
-  await page.getByRole("button", { name: new RegExp(`Choose ${mode} Mode`, "i") }).click();
   await expect(page).toHaveURL(new RegExp(`/terminal/${mode}$`));
   await expect(page.getByRole("heading", { name: `Welcome, ${name}` })).toBeVisible();
 }
@@ -252,7 +250,7 @@ test("historical configuration, private CSV import and methodology calculation",
   await expect(page.getByText("₹449.50")).toBeVisible();
 });
 
-test("beginner onboarding, learning and trading state survive switching and signing in again", async ({ page }) => {
+test("beginner learning and trading state survive switching and signing in again", async ({ page }) => {
   const errors: string[] = [];
   page.on("pageerror", error => errors.push(error.message));
   page.on("console", message => {
@@ -485,40 +483,63 @@ test("private market presentation refreshes quote status and filters authorized 
 });
 
 
-test("guest demo opens, compares stocks, and keeps a separate virtual wallet", async ({ page, browser }) => {
+test("compulsory sign-in and dashboard shell independent of market settings", async ({ page, browser }) => {
   await page.goto("/");
-  await expect(page.getByRole("heading", { name: "System architecture" })).toBeVisible();
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-  await page.getByRole("button", { name: "Explore Live Demo" }).click();
-  await expect(page).toHaveURL(/\/terminal\/beginner$/);
-  await expect(page.getByText("Demo Mode", { exact: true })).toBeVisible();
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-  const guest = await (await page.request.get("/api/auth/me")).json();
-  expect(guest.demo).toBe(true);
-  expect(guest.email).toBeNull();
+  await expect(page.getByText("No account required")).toHaveCount(0);
+  await page.getByRole("link", { name: "Get Started" }).click();
+  await expect(page).toHaveURL(/\/login$/);
+  expect((await page.request.post("/api/auth/demo", { headers: { "X-QuantEngine-Request": "1" } })).status()).toBe(404);
+  await page.goto("/terminal/paper");
+  await expect(page).toHaveURL(/\/login\?next=%2Fterminal%2Fpaper$/);
 
-  const headers = { "X-QuantEngine-Request": "1" };
-  const order = await page.request.post("/api/paper/orders", {
-    headers, data: { key: randomUUID(), symbol: "INFY", shares: 1, side: "buy" },
+  let releaseSettings!: () => void;
+  const settings = new Promise<void>(resolve => { releaseSettings = resolve; });
+  let sessionRequests = 0;
+  page.on("request", request => {
+    if (new URL(request.url()).pathname === "/api/auth/me") sessionRequests += 1;
   });
-  expect(order.ok()).toBe(true);
-  const isolated = await browser.newContext();
+  await page.route("**/api/market-integrations", async route => {
+    await settings;
+    await route.continue();
+  });
+  const credentials = { email: `required-${randomUUID()}@example.com`, password: "Registered-Workspace-Browser!42" };
   try {
-    expect((await isolated.request.get("/api/paper")).status()).toBe(401);
-    expect((await isolated.request.post("/api/auth/demo", { headers })).status()).toBe(201);
-    expect((await (await isolated.request.get("/api/paper")).json()).holdings).toEqual([]);
+    await createWorkspace(page, "beginner", credentials, "Required authentication");
+    await expect(page.getByRole("button", { name: "Search symbols" })).toBeVisible();
+    await expect(page.getByRole("combobox", { name: "Research data" })).toBeDisabled();
+    expect(sessionRequests).toBe(0);
   } finally {
-    await isolated.close();
+    releaseSettings();
   }
+  await expect(page.getByRole("combobox", { name: "Research data" })).toBeEnabled();
+  const desk = await browser.newContext({ baseURL: new URL(page.url()).origin });
+  try {
+    expect((await desk.request.get("/api/paper")).status()).toBe(401);
+    expect((await desk.request.get("/api/watchlist")).status()).toBe(401);
+  } finally {
+    await desk.close();
+  }
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Welcome, Required authentication" })).toBeVisible();
+  await page.getByLabel("Profile menu", { exact: true }).click();
+  await page.getByRole("button", { name: "Log out", exact: true }).click();
+  await expect(page).toHaveURL(/\/login$/);
+  await page.getByLabel("Email address", { exact: true }).fill(credentials.email);
+  await page.getByLabel("Password", { exact: true }).fill(credentials.password);
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Welcome, Required authentication" })).toBeVisible();
+});
 
-  await page.goto("/terminal/markets");
-  await page.getByLabel("Comparison instrument").selectOption("INFY");
-  await expect(page.getByRole("rowheader", { name: "INFY", exact: true })).toBeVisible();
-  await expect(page.getByRole("heading", { name: /Simulated rule signal/ })).toBeVisible();
-  await page.goto("/terminal/professional");
-  await expect(page.locator("[data-workspace-mode=professional]")).toBeVisible();
-  await page.getByRole("button", { name: "Exit demo and create account" }).click();
-  await expect(page).toHaveURL(/\/register$/);
-  await expect(page.getByRole("button", { name: "Explore Live Demo" })).toBeVisible();
-  expect((await page.request.get("/api/auth/me")).status()).toBe(401);
+test("provider signup requires terms and has no password registration form", async ({ page }) => {
+  await page.route("**/api/auth/integrations", route => route.fulfill({
+    json: { google: false, github: true, email_verification: false, password_reset: false, restricted_demo: false, oauth_only_signup: true },
+  }));
+  await page.goto("/register");
+  await expect(page.getByRole("button", { name: "Continue with GitHub" })).toBeDisabled();
+  await expect(page.getByLabel("Password", { exact: true })).toHaveCount(0);
+  await page.getByRole("checkbox", { name: "I accept the terms and privacy policy" }).check();
+  await expect(page.getByRole("link", { name: "Continue with GitHub" })).toHaveAttribute("href", "/api/auth/oauth/github/start?accepted_terms=true");
+  await page.getByRole("link", { name: "Sign in with an existing account" }).click();
+  await expect(page.getByRole("heading", { name: "Sign in", exact: true })).toBeVisible();
+  await expect(page.getByLabel("Password", { exact: true })).toBeVisible();
 });

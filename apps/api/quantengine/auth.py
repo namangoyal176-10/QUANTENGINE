@@ -13,7 +13,7 @@ from argon2 import PasswordHasher
 from argon2.exceptions import VerificationError
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Request, Response
 from pydantic import BaseModel, EmailStr, Field
-from sqlalchemy import delete, func, select, text
+from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 
 from quantengine import mail
@@ -24,7 +24,6 @@ hasher = PasswordHasher()
 dummy_hash = hasher.hash(secrets.token_urlsafe(32))
 cookie_name = "qe_session"
 RESET_MINUTES = 15
-GUEST_SECONDS = 2 * 60 * 60
 limits = OrderedDict()
 limits_lock = Lock()
 
@@ -92,6 +91,10 @@ def rate_limit(request, bucket, cap, *, seconds=900, identity=None):
         events.append(now)
 
 
+def oauth_only_signup():
+    return os.getenv("QUANTENGINE_OAUTH_ONLY_SIGNUP") == "1"
+
+
 def public_profile(account):
     return {
         "email": account.email,
@@ -128,22 +131,25 @@ def eligible_account(account):
 
 
 def current(db, request, *, write=False):
+    if not write and (authorized := getattr(request.state, "authorized_account", None)) is not None:
+        return authorized
     token = request.cookies.get(cookie_name)
     if not token or len(token) > 64:
         raise HTTPException(401, "Sign in to access your workspace")
-    login = db.get(LoginSession, digest(token))
-    if login is None or login.expires <= timestamp():
-        raise HTTPException(401, "Session expired. Sign in again.")
-    account = find_account(db, login.account_id, write=write)
-    guest = account is not None and account.demo and account.profile.get("guest_workspace") is True
-    if not guest and (not eligible_account(account) or account.profile.get("email_verification_required")):
+    query = (
+        select(Account)
+        .join(LoginSession, LoginSession.account_id == Account.id)
+        .where(LoginSession.token == digest(token), LoginSession.expires > timestamp())
+    )
+    account = db.scalar(query.with_for_update(of=Account) if write else query)
+    if not eligible_account(account) or account.profile.get("email_verification_required"):
         raise HTTPException(401, "Sign in with a registered and verified account")
     return account
 
 
 def require_account(request: Request):
     with transaction(request.app.state.engine) as db:
-        current(db, request)
+        request.state.authorized_account = current(db, request)
 
 
 def validate_password(password, email):
@@ -170,11 +176,7 @@ def revoke_session(db, token):
     session = db.get(LoginSession, digest(token))
     if session is None:
         return
-    account = db.get(Account, session.account_id)
-    if account is not None and account.demo and account.profile.get("guest_workspace") is True:
-        db.delete(account)
-    else:
-        db.delete(session)
+    db.delete(session)
 
 
 def replace_session(db, request, response, account, remember=False):
@@ -188,6 +190,8 @@ def replace_session(db, request, response, account, remember=False):
 def register(data: Registration, request: Request, response: Response, background: BackgroundTasks):
     if mail.restricted_demo():
         raise HTTPException(403, "Registration is closed for the restricted demo")
+    if oauth_only_signup():
+        raise HTTPException(403, "Create an account with a configured sign-in provider")
     rate_limit(request, "register", 30)
     validate_password(data.password, data.email)
     mailbox = mail.configuration()
@@ -225,63 +229,9 @@ def login(data: Credentials, request: Request, response: Response):
             raise HTTPException(401, "Invalid email or password")
         if account.profile.get("email_verification_required"):
             raise HTTPException(403, "Verify your email before signing in")
-        if data.mode is not None and not account.profile.get("onboarding_required"):
+        if data.mode is not None:
             select_mode(account, data.mode)
         replace_session(db, request, response, account, data.remember)
-        return public_profile(account)
-
-
-@router.post("/demo", status_code=201)
-def demo(request: Request, response: Response):
-    with transaction(request.app.state.engine) as db:
-        try:
-            active = current(db, request)
-        except HTTPException as exc:
-            if exc.status_code != 401:
-                raise
-        else:
-            return public_profile(active)
-    rate_limit(request, "guest-per-address", 8, seconds=3600)
-    rate_limit(request, "guest-all", 35, seconds=60, identity="all-visitors")
-    now = timestamp()
-    with transaction(request.app.state.engine, write=True) as db:
-        if request.app.state.engine.dialect.name == "postgresql":
-            # Serialize demo capacity checks across application processes.
-            db.execute(text("SELECT pg_advisory_xact_lock(20061130)"))
-        active_count = db.scalar(
-            select(func.count())
-            .select_from(LoginSession)
-            .join(Account, Account.id == LoginSession.account_id)
-            .where(
-                Account.demo.is_(True),
-                Account.profile["guest_workspace"].as_boolean().is_(True),
-                LoginSession.expires > now,
-            )
-        )
-        if active_count >= 300:
-            raise HTTPException(503, "The demo is at capacity. Please try again later.")
-        expired = (
-            select(Account.id)
-            .join(LoginSession, LoginSession.account_id == Account.id)
-            .where(
-                Account.demo.is_(True),
-                Account.profile["guest_workspace"].as_boolean().is_(True),
-                LoginSession.expires <= now,
-            )
-            .limit(50)
-        )
-        active_session = select(LoginSession.token).where(
-            LoginSession.account_id == Account.id, LoginSession.expires > now
-        )
-        db.execute(delete(Account).where(Account.id.in_(expired), ~active_session.exists()))
-        account = Account(
-            id=uuid4().hex,
-            demo=True,
-            profile={"name": "Guest", "mode": "beginner", "guest_workspace": True},
-        )
-        db.add(account)
-        db.flush()
-        issue_session(db, response, account, GUEST_SECONDS, persistent=True)
         return public_profile(account)
 
 
@@ -349,6 +299,7 @@ def integrations():
         "password_reset": email_available,
         "two_factor": False,
         "restricted_demo": mail.restricted_demo(),
+        "oauth_only_signup": oauth_only_signup(),
     }
 
 

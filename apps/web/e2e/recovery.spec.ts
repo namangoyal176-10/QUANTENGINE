@@ -50,20 +50,22 @@ test("Resend-backed verification, recovery, session revocation and sign-in", asy
   await expect(page).toHaveURL(/\/verify-email$/);
   await page.goto(await receivedLink(email, "verify-email"));
   await page.getByRole("button", { name: "Verify email" }).click();
-  await expect(page.getByText("Email verified. Sign in to choose your workspace.")).toBeVisible();
+  await expect(page.getByText("Email verified. Sign in to open your dashboard.")).toBeVisible();
   await expect.poll(() => messages(email).some(item => item.subject === "Welcome to QuantEngine AI")).toBe(true);
 
   const other = await browser.newPage();
   try {
     await signIn(other, email, oldPassword);
-    await expect(other).toHaveURL(/\/onboarding$/);
-    await other.getByRole("button", { name: /Choose Beginner Mode/ }).click();
     await expect(other).toHaveURL(/\/terminal\/beginner$/);
+    await expect(other.getByRole("heading", { name: "Welcome, Recovery Tester" })).toBeVisible();
     const originalWallet = await (await other.request.get("/api/paper")).json();
 
     await page.getByRole("link", { name: "Return to sign in" }).click();
     await page.getByRole("link", { name: "Forgot password" }).click();
-    await page.getByLabel("Email address").fill(email);
+    await expect(page.getByRole("heading", { name: "Forgot password" })).toBeVisible();
+    const recoveryEmail = page.getByLabel("Email address", { exact: true });
+    await recoveryEmail.fill(email);
+    await expect(recoveryEmail).toHaveValue(email);
     await page.getByRole("button", { name: "Send reset link" }).click();
     await expect(page.getByText(/If an account exists and email delivery succeeds/)).toBeVisible();
     const link = await receivedLink(email, "reset-password");

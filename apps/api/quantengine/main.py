@@ -24,10 +24,7 @@ def create_app(database=engine):
 
     proxy_secret = os.getenv("QUANTENGINE_PROXY_SECRET", "").strip()
     if os.getenv("QUANTENGINE_DEPLOYMENT") == "production":
-        mailbox = mail.configuration()
         origin = os.getenv("QUANTENGINE_PUBLIC_ORIGIN", "").strip().rstrip("/")
-        if not mail.restricted_demo() and (mailbox is None or mailbox.origin != origin):
-            raise RuntimeError("Production email requires a configured sender and matching HTTPS origin")
         url = urlsplit(origin)
         if (
             database.dialect.name != "postgresql"
@@ -46,6 +43,15 @@ def create_app(database=engine):
             raise RuntimeError(
                 "Production requires PostgreSQL, a gateway secret, secure cookies and an HTTPS public origin"
             )
+
+        if not mail.restricted_demo():
+            if auth.oauth_only_signup():
+                if not any(oauth.oauth_config(provider) for provider in oauth.ENDPOINTS):
+                    raise RuntimeError("Provider signup requires a configured OAuth client and HTTPS callback")
+            else:
+                mailbox = mail.configuration()
+                if mailbox is None or mailbox.origin != origin:
+                    raise RuntimeError("Production email requires a configured sender and matching HTTPS origin")
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(_request: Request, error: RequestValidationError):
