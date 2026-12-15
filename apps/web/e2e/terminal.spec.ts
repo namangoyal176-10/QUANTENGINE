@@ -529,3 +529,17 @@ test("compulsory sign-in and dashboard shell independent of market settings", as
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Welcome, Required authentication" })).toBeVisible();
 });
+
+test("provider signup requires terms and has no password registration form", async ({ page }) => {
+  await page.route("**/api/auth/integrations", route => route.fulfill({
+    json: { google: false, github: true, email_verification: false, password_reset: false, restricted_demo: false, oauth_only_signup: true },
+  }));
+  await page.goto("/register");
+  await expect(page.getByRole("button", { name: "Continue with GitHub" })).toBeDisabled();
+  await expect(page.getByLabel("Password", { exact: true })).toHaveCount(0);
+  await page.getByRole("checkbox", { name: "I accept the terms and privacy policy" }).check();
+  await expect(page.getByRole("link", { name: "Continue with GitHub" })).toHaveAttribute("href", "/api/auth/oauth/github/start?accepted_terms=true");
+  await page.getByRole("link", { name: "Sign in with an existing account" }).click();
+  await expect(page.getByRole("heading", { name: "Sign in", exact: true })).toBeVisible();
+  await expect(page.getByLabel("Password", { exact: true })).toBeVisible();
+});

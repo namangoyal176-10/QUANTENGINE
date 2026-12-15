@@ -64,7 +64,7 @@ jobs:
           done
           curl -fs http://127.0.0.1:3000/api/health
           QUANTENGINE_SCREENSHOTS="$RUNNER_TEMP/quantengine-screenshots" npm --prefix apps/web run e2e -- --grep-invert 'Resend-backed'
-          QE_MOBILE_AUTH=1 npm --prefix apps/web run e2e -- terminal.spec.ts --grep "compulsory sign-in"
+          QE_MOBILE_AUTH=1 npm --prefix apps/web run e2e -- terminal.spec.ts --grep "compulsory sign-in|provider signup"
           kill "$api_pid"
           wait "$api_pid" || true
           export QE_TEST_OUTBOX="$RUNNER_TEMP/quantengine-resend-fixture.jsonl"

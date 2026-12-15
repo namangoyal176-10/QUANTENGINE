@@ -814,3 +814,80 @@ def test_public_news_uses_dated_archive_on_provider_failure(monkeypatch):
     assert "saved_at" not in result
     assert result["items"]
     assert all(row["url"].startswith("https://www.rbi.org.in/") and row["as_of"] for row in result["items"])
+
+
+def test_oauth_signup_keeps_existing_password_login_and_blocks_password_registration(app, monkeypatch):
+    from urllib.parse import parse_qs, urlsplit
+
+    from quantengine import oauth
+
+    with TestClient(app, headers=HEADERS, follow_redirects=False) as client:
+        register(client, "existing-password")
+        client.post("/auth/logout")
+        monkeypatch.setenv("QUANTENGINE_OAUTH_ONLY_SIGNUP", "1")
+        monkeypatch.setenv("QUANTENGINE_GITHUB_CLIENT_ID", "fixture-client")
+        monkeypatch.setenv("QUANTENGINE_GITHUB_CLIENT_SECRET", "fixture-secret")
+        monkeypatch.setenv("QUANTENGINE_PUBLIC_ORIGIN", "http://localhost:3000")
+        monkeypatch.delenv("QUANTENGINE_RESEND_API_KEY", raising=False)
+        options = client.get("/auth/integrations").json()
+        assert options["oauth_only_signup"] and options["github"] and not options["password_reset"]
+        new_password = {"email": "pass@example.com", "password": PASSWORD, "name": "Pass", "accepted_terms": True}
+        assert client.post("/auth/register", json=new_password).status_code == 403
+        assert (
+            client.post("/auth/password/request", json={"email": "existing-password@example.com"}).status_code
+            == 503
+        )
+        credentials = {"email": "existing-password@example.com", "password": PASSWORD}
+        assert client.post("/auth/login", json=credentials).status_code == 200
+        assert client.post("/auth/logout").status_code == 204
+
+        def complete(accepted=True):
+            path = "/auth/oauth/github/start" + ("?accepted_terms=true" if accepted else "")
+            response = client.get(path)
+            state = parse_qs(urlsplit(response.headers["location"]).query)["state"][0]
+            cookie = client.cookies.get("qe_oauth_github")
+            return client.get(
+                f"/auth/oauth/github/callback?code=fixture&state={state}",
+                headers={"Cookie": f"qe_oauth_github={cookie}"},
+            )
+
+        monkeypatch.setattr(oauth, "verified_identity", lambda *_: ("existing", credentials["email"], "Existing"))
+        assert complete().headers["location"] == "/login?oauth_error=existing"
+        assert client.get("/paper").status_code == 401
+
+        monkeypatch.setattr(oauth, "verified_identity", lambda *_: ("new", "provider@example.com", "Provider"))
+        assert complete(accepted=False).headers["location"] == "/login?oauth_error=register"
+        assert complete().headers["location"] == "/terminal/beginner"
+        profile = client.get("/auth/me").json()
+        assert profile["email"] == "provider@example.com" and not profile["password_enabled"]
+        assert client.get("/paper").status_code == 200
+        assert client.post("/auth/logout").status_code == 204
+        assert client.get("/paper").status_code == 401
+        assert complete(accepted=False).headers["location"] == "/terminal/beginner"
+        assert client.get("/auth/me").json()["workspace_id"] == profile["workspace_id"]
+
+
+def test_oauth_only_production_requires_provider_credentials(monkeypatch):
+    from types import SimpleNamespace
+
+    database = SimpleNamespace(dialect=SimpleNamespace(name="postgresql"))
+    origin = "https://workspace.example.com"
+    for key, value in {
+        "DEPLOYMENT": "production",
+        "OAUTH_ONLY_SIGNUP": "1",
+        "PUBLIC_ORIGIN": origin,
+        "ORIGINS": origin,
+        "SECURE_COOKIE": "1",
+        "PROXY_SECRET": "test-proxy-secret-that-is-at-least-32-characters",
+    }.items():
+        monkeypatch.setenv(f"QUANTENGINE_{key}", value)
+    for key in ("RESTRICTED_DEMO", "GOOGLE_CLIENT_ID", "GITHUB_CLIENT_ID", "RESEND_API_KEY"):
+        monkeypatch.delenv(f"QUANTENGINE_{key}", raising=False)
+    with pytest.raises(RuntimeError, match="requires a configured OAuth client"):
+        create_app(database)
+    monkeypatch.setenv("QUANTENGINE_GITHUB_CLIENT_ID", "fixture-client")
+    monkeypatch.setenv("QUANTENGINE_GITHUB_CLIENT_SECRET", "fixture-secret")
+    assert create_app(database).state.engine is database
+    monkeypatch.delenv("QUANTENGINE_OAUTH_ONLY_SIGNUP")
+    with pytest.raises(RuntimeError, match="Production email requires"):
+        create_app(database)

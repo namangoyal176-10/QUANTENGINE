@@ -29,7 +29,7 @@ export function AuthForm({ signup, mode, destination, oauthError }: {
 }) {
   const integrations = useQuery({
     queryKey: ["auth-integrations"],
-    queryFn: () => api<{ google: boolean; github: boolean; email_verification: boolean; password_reset: boolean; restricted_demo: boolean }>("/auth/integrations"),
+    queryFn: () => api<{ google: boolean; github: boolean; email_verification: boolean; password_reset: boolean; restricted_demo: boolean; oauth_only_signup?: boolean }>("/auth/integrations"),
   });
   const options = integrations.data;
   const [visible, setVisible] = useState(false);
@@ -47,10 +47,34 @@ export function AuthForm({ signup, mode, destination, oauthError }: {
   const social = (["google", "github"] as const).filter(provider => options?.[provider]);
   const accepted = useWatch({ control, name: "accepted" });
   const password = useWatch({ control, name: "password" });
+  const terms = <div className="choice-row"><label className="checkbox"><input type="checkbox" {...register("accepted")} />I accept the terms and privacy policy</label>
+    <Link className="text-link small" href="/terms" target="_blank">Terms</Link><Link className="text-link small" href="/privacy" target="_blank">Privacy</Link></div>;
+  const socialButtons = social.map(provider => {
+    const label = `Continue with ${provider === "google" ? "Google" : "GitHub"}`;
+    return signup && !accepted ? <button key={provider} className="button secondary" disabled>{label}</button> :
+      <a key={provider} className="button secondary" href={`/api/auth/oauth/${provider}/start${signup ? "?accepted_terms=true" : ""}`}>{label}</a>;
+  });
   const oauthMessage = oauthError && Object.hasOwn(oauthMessages, oauthError) ? oauthMessages[oauthError] : "";
   if (signup && options?.restricted_demo) return <main className="auth-wrap auth-entry"><Brand /><section className="panel auth-card stack">
     <h1>Registration is paused</h1>
     <p className="muted">Public registration requires email verification. Existing provisioned accounts can still sign in.</p>
+    <Link className="text-link" href={alternate}>Sign in with an existing account</Link>
+  </section></main>;
+  if (signup && !options) return <main className="auth-wrap auth-entry"><Brand /><section className="panel auth-card stack">
+    <h1>Create your workspace</h1>
+    {integrations.isError
+      ? <><p role="alert" className="error">Registration options could not be checked.</p>
+        <button type="button" className="button secondary" onClick={() => void integrations.refetch()}>Retry registration options</button></>
+      : <p role="status" className="muted">Checking registration options…</p>}
+    <Link className="text-link" href={alternate}>Sign in with an existing account</Link>
+  </section></main>;
+  if (signup && options?.oauth_only_signup) return <main className="auth-wrap auth-entry"><Brand /><section className="panel auth-card stack">
+    <h1>Create your workspace</h1>
+    {social.length ? <>
+      <p className="muted">Create a workspace with a verified provider account. Use that same provider to sign in and recover access.</p>
+      {terms}
+      <div className="auth-social">{socialButtons}</div>
+    </> : <p role="alert" className="error">Registration is currently unavailable.</p>}
     <Link className="text-link" href={alternate}>Sign in with an existing account</Link>
   </section></main>;
   return <main className="auth-wrap auth-entry"><Brand /><section className="panel auth-card">
@@ -81,8 +105,7 @@ export function AuthForm({ signup, mode, destination, oauthError }: {
         <p className="small muted" aria-live="polite">{passwordStrength(password)}</p>
         <label>Confirm password<input required autoComplete="new-password" autoCapitalize="none" autoCorrect="off" spellCheck={false} type={visible ? "text" : "password"} {...register("confirm")} /></label>
         {errors.confirm && <p role="alert" className="error">{errors.confirm.message}</p>}
-        <div className="choice-row"><label className="checkbox"><input type="checkbox" {...register("accepted")} />I accept the terms and privacy policy</label>
-          <Link className="text-link small" href="/terms" target="_blank">Terms</Link><Link className="text-link small" href="/privacy" target="_blank">Privacy</Link></div>
+        {terms}
         {errors.accepted && <p role="alert" className="error">{errors.accepted.message}</p>}
         {options?.email_verification && <p className="small muted">You’ll receive an email to verify your address.</p>}
       </> : <div className="row"><label className="checkbox"><input type="checkbox" {...register("remember")} /> Remember me</label>
@@ -93,11 +116,8 @@ export function AuthForm({ signup, mode, destination, oauthError }: {
       {(message || oauthMessage) && <p role="alert" className="error">{message || oauthMessage}</p>}
       {!signup && options?.email_verification && <Link className="text-link small" href="/verify-email">Resend verification email</Link>}
     </form>
-    {!!social.length && <div className="auth-social">{social.map(provider => {
-      const label = `Continue with ${provider === "google" ? "Google" : "GitHub"}`;
-      return signup && !accepted ? <button key={provider} className="button secondary" disabled>{label}</button> :
-        <a key={provider} className="button secondary" href={`/api/auth/oauth/${provider}/start${signup ? "?accepted_terms=true" : ""}`}>{label}</a>;
-    })}</div>}
+    {!!social.length && <div className="auth-social">{socialButtons}</div>}
+    {!signup && options?.oauth_only_signup && !options.password_reset && <p className="muted small">If you signed up with a provider, recover your account through that provider.</p>}
     {!options?.restricted_demo && <Link className="text-link auth-alternate" href={alternate}>{signup ? "Already registered? Sign in" : "Create an account"}</Link>}
     {integrations.isError && <div className="stack"><p role="status" className="muted">Email and sign-in options could not be checked.</p>
       <button type="button" className="button secondary" disabled={integrations.isFetching} onClick={() => void integrations.refetch()}>Retry sign-in options</button></div>}

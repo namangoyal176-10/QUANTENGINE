@@ -91,6 +91,10 @@ def rate_limit(request, bucket, cap, *, seconds=900, identity=None):
         events.append(now)
 
 
+def oauth_only_signup():
+    return os.getenv("QUANTENGINE_OAUTH_ONLY_SIGNUP") == "1"
+
+
 def public_profile(account):
     return {
         "email": account.email,
@@ -186,6 +190,8 @@ def replace_session(db, request, response, account, remember=False):
 def register(data: Registration, request: Request, response: Response, background: BackgroundTasks):
     if mail.restricted_demo():
         raise HTTPException(403, "Registration is closed for the restricted demo")
+    if oauth_only_signup():
+        raise HTTPException(403, "Create an account with a configured sign-in provider")
     rate_limit(request, "register", 30)
     validate_password(data.password, data.email)
     mailbox = mail.configuration()
@@ -293,6 +299,7 @@ def integrations():
         "password_reset": email_available,
         "two_factor": False,
         "restricted_demo": mail.restricted_demo(),
+        "oauth_only_signup": oauth_only_signup(),
     }
 
 
