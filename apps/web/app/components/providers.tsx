@@ -5,7 +5,7 @@ import { useState } from "react";
 
 export function Providers({ children }: { children: React.ReactNode }) {
   const [client] = useState(() => new QueryClient({
-    defaultOptions: { queries: { retry: false, staleTime: 30_000 } },
+    defaultOptions: { queries: { retry: false, staleTime: 30_000, networkMode: "always", refetchOnReconnect: true } },
   }));
   return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
 }

@@ -91,19 +91,25 @@ class Feed:
         self.series = {}
         self.instruments = {}
 
+    def load_metadata(self, symbols):
+        missing = set(symbols).difference(self.instruments)
+        if not missing:
+            return
+        with transaction(self.db_engine) as db:
+            for found in db.scalars(select(MarketInstrument).where(MarketInstrument.symbol.in_(missing))):
+                self.instruments[found.symbol] = catalogue_item(found)
+        for symbol in missing.intersection(market_data.INSTRUMENTS):
+            if symbol not in self.instruments:
+                self.instruments[symbol] = fallback(symbol)
+            self.instruments[symbol]["sector"] = market_data.INSTRUMENTS[symbol][1]
+
     def metadata(self, symbol):
         symbol = market_data.canonical(symbol)
+        self.load_metadata([symbol])
         if symbol not in self.instruments:
-            with transaction(self.db_engine) as db:
-                found = db.get(MarketInstrument, symbol)
-                if found is None and symbol not in market_data.INSTRUMENTS:
-                    raise HTTPException(
-                        404, "Unknown NSE symbol. Refresh the instrument catalogue in Market Data Settings."
-                    )
-                item = catalogue_item(found) if found else fallback(symbol)
-                if symbol in market_data.INSTRUMENTS:
-                    item["sector"] = market_data.INSTRUMENTS[symbol][1]
-                self.instruments[symbol] = item
+            raise HTTPException(
+                404, "Unknown NSE symbol. Refresh the instrument catalogue in Market Data Settings."
+            )
         return self.instruments[symbol]
 
     def import_for(self, symbol):

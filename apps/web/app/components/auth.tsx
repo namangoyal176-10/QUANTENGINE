@@ -99,6 +99,9 @@ export function AuthForm({ signup, mode, destination, oauthError }: {
         <a key={provider} className="button secondary" href={`/api/auth/oauth/${provider}/start${signup ? "?accepted_terms=true" : ""}`}>{label}</a>;
     })}</div>}
     {!options?.restricted_demo && <Link className="text-link auth-alternate" href={alternate}>{signup ? "Already registered? Sign in" : "Create an account"}</Link>}
+    {integrations.isFetching && !options && <p role="status" className="muted small">
+      Connecting to the sign-in service. The first connection can take about a minute.
+    </p>}
     {integrations.isError && <div className="stack"><p role="status" className="muted">Email and sign-in options could not be checked.</p>
       <button type="button" className="button secondary" disabled={integrations.isFetching} onClick={() => void integrations.refetch()}>Retry sign-in options</button></div>}
   </section></main>;

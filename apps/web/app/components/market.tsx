@@ -174,7 +174,7 @@ export function Market({ symbol, setSymbol, mode, beginner, switchToDemo }: { sy
         <dl className="stats-list">{events.data?.actions?.slice(0, 8).map((event, index) => <div key={index}><dt>{event.name}</dt><dd>{event.date} {event.ratio}</dd></div>)}</dl>
         <details><summary>Provider holiday calendar</summary><dl className="stats-list">{events.data?.holidays?.map((day, index) => <div key={index}><dt>{day.description}</dt><dd>{day.date}</dd></div>)}</dl></details>
         <p className="muted small">Provider events are context. They do not automatically adjust the price series.</p></>}</section>}
-    {error && <p className="error" role="alert">{error}</p>}<Load pending={result.isPending} />{result.error && <MarketDataRecovery error={result.error.message} switchToDemo={switchToDemo} />}
+    {error && <p className="error" role="alert">{error}</p>}<Load pending={result.isPending} />{result.error && <MarketDataRecovery error={result.error.message} retry={() => void result.refetch()} switchToDemo={switchToDemo} />}
     {stock && <div className="dashboard-grid"><section className="panel">
       <div className="block-heading"><div><h2>{stock.name}</h2><p>{stock.symbol} · {stock.sector} · {stock.data.freshness}</p></div>
         <div className="segments" aria-label="Candle range">{[20, 60, 120, 250].map(item => <button className={limit === item ? "selected" : ""} key={item} onClick={() => setLimit(item)}>{item}{period === "daily" ? "D" : period === "weekly" ? "W" : period === "monthly" ? "M" : " bars"}</button>)}</div></div>

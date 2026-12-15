@@ -254,11 +254,13 @@ fieldset .choice { margin-top: 7px; }
 }
 @media (max-width: 700px) {
   .shell, .shell.compact { grid-template-columns: minmax(0, 1fr); }
-  .sidebar { position: fixed; inset: 0 auto 0 0; width: 235px; transform: translateX(-100%); transition: transform .2s ease; }
-  .sidebar.shown { transform: translateX(0); }
+  .sidebar { position: fixed; inset: 0 auto 0 0; width: 235px; visibility: hidden; transform: translateX(-100%); transition: transform .2s ease; }
+  .sidebar.shown { visibility: visible; transform: translateX(0); }
   .compact .sidebar.shown .sidebar-brand .brand > span:nth-child(2), .compact .sidebar.shown .nav-group a span, .compact .sidebar.shown .workspace-status div, .compact .sidebar.shown .sidebar-foot span, .compact .sidebar.shown .nav-label { display: block; }
   .mobile-overlay { display: block; position: fixed; z-index: 4; inset: 0; background: #02060caf; }
   .mobile-only { display: inline-flex; }
+  .top-actions .search-control { min-width: auto; }
+  .top-actions .search-control span, .top-actions .search-control kbd { display: none; }
   .desktop-only { display: none; }
   .public-nav, .hero, .feature-section { padding-left: 20px; padding-right: 20px; }
   .public-nav nav { display: none; }

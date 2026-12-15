@@ -16,15 +16,23 @@ export function SessionBoundary({ children, workspaceId }: { children: ReactNode
       }
       return true;
     }
+    let pending: Promise<Session> | undefined;
+    function verify() {
+      pending ??= api<Session>("/auth/me").finally(() => { pending = undefined; });
+      return pending;
+    }
     function restore(event: PageTransitionEvent) {
       if (!event.persisted) return;
       hide();
-      void api<Session>("/auth/me").then(session => { if (requireSameWorkspace(session)) show(); })
-        .catch(() => window.location.replace("/login"));
+      void verify().then(session => { if (requireSameWorkspace(session)) show(); })
+        .catch(error => {
+          if (error instanceof ApiError && error.status === 401) window.location.replace("/login");
+          else window.location.reload();
+        });
     }
     function checkVisible() {
       if (document.visibilityState !== "visible") return;
-      void api<Session>("/auth/me").then(requireSameWorkspace).catch(error => {
+      void verify().then(requireSameWorkspace).catch(error => {
         if (error instanceof ApiError && error.status === 401) {
           hide();
           window.location.replace("/login");
@@ -53,8 +61,10 @@ export function SessionBoundary({ children, workspaceId }: { children: ReactNode
 }
 
 export function notifySessionEnded() {
-  for (const key of ["qe_research_mode", "qe_selected_symbol", "qe_strategy_plan"]) sessionStorage.removeItem(key);
-  for (const key of Object.keys(sessionStorage)) if (key.startsWith("qe_source:")) sessionStorage.removeItem(key);
+  try {
+    for (const key of ["qe_research_mode", "qe_selected_symbol", "qe_strategy_plan"]) sessionStorage.removeItem(key);
+    for (const key of Object.keys(sessionStorage)) if (key.startsWith("qe_source:")) sessionStorage.removeItem(key);
+  } catch { /* Storage may be disabled. */ }
   try { localStorage.setItem("qe_session_ended", String(Date.now())); } catch { /* Storage may be disabled. */ }
 }
 

@@ -529,3 +529,53 @@ test("compulsory sign-in and dashboard shell independent of market settings", as
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Welcome, Required authentication" })).toBeVisible();
 });
+
+test("mobile navigation and dashboard remain usable when market settings fail", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 720 });
+  let calls = 0;
+  await page.route("**/api/market-integrations", async route => {
+    if (calls++ === 0) {
+      await route.fulfill({ status: 503, json: { detail: "The server may still be starting. Please try again shortly." } });
+    } else {
+      await route.continue();
+    }
+  });
+  await createWorkspace(page, "beginner");
+  await expect(page.getByText("The server may still be starting. Please try again shortly.")).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "Workspace" })).toBeHidden();
+  await page.getByRole("button", { name: "Retry market settings" }).click();
+  await expect(page.getByRole("combobox", { name: "Research data" })).toBeEnabled();
+  await page.getByRole("button", { name: "Open menu" }).click();
+  const navigation = page.getByRole("navigation", { name: "Workspace" });
+  await expect(navigation).toBeVisible();
+  await navigation.getByRole("link", { name: "Market Analysis" }).click();
+  await expect(page).toHaveURL(/\/terminal\/markets$/);
+  await expect(navigation).toBeHidden();
+  await expect(page.getByRole("heading", { name: "Reliance Industries" })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(321);
+});
+
+test("sign-in stays available during a service restart and offers a retry", async ({ page }) => {
+  let release!: () => void;
+  const restart = new Promise<void>(resolve => { release = resolve; });
+  let calls = 0;
+  await page.route("**/api/auth/integrations", async route => {
+    if (calls++ === 0) {
+      await restart;
+      await route.fulfill({ status: 503, json: { detail: "The server may still be starting." } });
+    } else {
+      await route.continue();
+    }
+  });
+  try {
+    await page.goto("/login");
+    await expect(page.getByRole("status")).toContainText("Connecting to the sign-in service");
+    await expect(page.getByRole("button", { name: "Sign in", exact: true })).toBeEnabled();
+  } finally {
+    release();
+  }
+  const retry = page.getByRole("button", { name: "Retry sign-in options" });
+  await expect(retry).toBeVisible();
+  await retry.click();
+  await expect(retry).toBeHidden();
+});

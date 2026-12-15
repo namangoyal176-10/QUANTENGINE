@@ -1,5 +1,7 @@
 import { backendHeaders, backendSettings } from "../../components/backend";
 
+import { upstreamTimeoutMs } from "../../components/request-budget";
+
 export const runtime = "nodejs";
 export const maxDuration = 120;
 
@@ -11,8 +13,7 @@ async function proxy(request: Request, { params }: { params: Promise<{ path: str
   if (path.some(segment => segment === "." || segment === ".." || /[/\\]/.test(segment))) {
     return Response.json({ detail: "Unknown API route" }, { status: 404 });
   }
-  const readsWithoutTraining = request.method === "GET" && path[0] !== "predictions";
-  const timeout = AbortSignal.timeout(path[0] === "auth" ? 15_000 : readsWithoutTraining ? 30_000 : 110_000);
+  const timeout = AbortSignal.timeout(upstreamTimeoutMs(`/${path.join("/")}`, request.method));
   try {
     const settings = backendSettings();
     const upstream = new URL(`/${path.map(encodeURIComponent).join("/")}`, settings.origin);
@@ -31,6 +32,12 @@ async function proxy(request: Request, { params }: { params: Promise<{ path: str
       signal: timeout,
       body: request.method === "GET" || request.method === "HEAD" ? undefined : await request.arrayBuffer(),
     });
+    if (response.headers.get("content-type")?.includes("text/html")) {
+      void response.body?.cancel().catch(() => {});
+      return Response.json({ detail: "The server may still be starting. Please try again shortly." }, {
+        status: 503, headers: { "Cache-Control": "private, no-store" },
+      });
+    }
     const outgoing = new Headers({ "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" });
     for (const key of responseHeaders) {
       const value = response.headers.get(key);

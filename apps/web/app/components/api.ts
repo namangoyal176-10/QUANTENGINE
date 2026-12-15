@@ -1,3 +1,5 @@
+import { upstreamTimeoutMs } from "./request-budget";
+
 export class ApiError extends Error {
   constructor(public status: number, message: string) {
     super(message);
@@ -5,27 +7,31 @@ export class ApiError extends Error {
 }
 
 export async function api<T>(path: string, method = "GET", body?: unknown): Promise<T> {
-  const readsWithoutTraining = method === "GET" && !path.startsWith("/predictions/");
-  const timeout = AbortSignal.timeout(path.startsWith("/auth/") ? 17_000 : readsWithoutTraining ? 32_000 : 115_000);
-  let response: Response;
+  const timeout = AbortSignal.timeout(upstreamTimeoutMs(path.split("?")[0], method) + 2_000);
   try {
-    response = await fetch(`/api${path}`, {
+    const response = await fetch(`/api${path}`, {
       method,
       headers: { "Content-Type": "application/json", "X-Quantengine-Request": "1" },
       body: body === undefined ? undefined : JSON.stringify(body),
       cache: "no-store", signal: timeout,
     });
-  } catch {
+    if (response.status === 204) return undefined as T;
+    const type = response.headers.get("content-type") ?? "";
+    if (!type.includes("application/json")) throw new ApiError(502, "QuantEngine returned an unreadable response. Please try again.");
+    const data = await response.json();
+    if (!response.ok) {
+      const detail: unknown = data?.detail;
+      const fields = Array.isArray(detail) ? detail.flatMap(item =>
+        typeof item?.msg === "string" ? [item.msg] : []) : [];
+      throw new ApiError(response.status, typeof detail === "string" ? detail : fields.join(". ") || "Request failed.");
+    }
+    return data as T;
+  } catch (error) {
+    if (error instanceof ApiError) throw error;
     if (timeout.aborted) throw new ApiError(504, "The request took too long. Please try again.");
+    if (error instanceof SyntaxError) throw new ApiError(502, "QuantEngine returned an unreadable response. Please try again.");
     throw new ApiError(502, "Could not reach QuantEngine. Check your connection and try again.");
   }
-  if (response.status === 204) return undefined as T;
-  const type = response.headers.get("content-type") ?? "";
-  if (!type.includes("application/json")) throw new ApiError(response.status, "The research service is unavailable.");
-  const data = await response.json();
-  if (!response.ok) throw new ApiError(response.status, typeof data.detail === "string"
-    ? data.detail : data.detail?.map((item: { msg: string }) => item.msg).join(". ") || "Request failed.");
-  return data as T;
 }
 
 export const inr = (value: number | string | null | undefined) => value == null ? "—"

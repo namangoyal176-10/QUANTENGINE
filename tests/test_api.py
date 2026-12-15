@@ -814,3 +814,27 @@ def test_public_news_uses_dated_archive_on_provider_failure(monkeypatch):
     assert "saved_at" not in result
     assert result["items"]
     assert all(row["url"].startswith("https://www.rbi.org.in/") and row["as_of"] for row in result["items"])
+
+
+def test_market_overview_batches_catalogue_reads_without_changing_coverage(app):
+    from sqlalchemy import event
+
+    statements = []
+
+    def capture(_conn, _cursor, statement, _params, _context, _many):
+        if "FROM market_instruments" in statement:
+            statements.append(statement)
+
+    with TestClient(app, headers=HEADERS) as client:
+        register(client, "batch-market")
+        event.listen(app.state.engine, "before_cursor_execute", capture)
+        try:
+            response = client.get("/markets")
+        finally:
+            event.remove(app.state.engine, "before_cursor_execute", capture)
+        assert response.status_code == 200
+        assert len(statements) == 1
+        report = response.json()
+        assert not report["unavailable"]
+        assert {item["symbol"] for item in report["instruments"]} >= {"NIFTY50", "INFY", "RELIANCE"}
+        assert all(item["data"]["kind"] == "synthetic" for item in report["instruments"])

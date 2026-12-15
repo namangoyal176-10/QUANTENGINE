@@ -135,7 +135,7 @@ export function Terminal({ page, lesson, initialSession }: { page: string; lesso
   }, []);
   function chooseSymbol(next: string) {
     setSymbol(next);
-    window.sessionStorage.setItem("qe_selected_symbol", next);
+    try { window.sessionStorage.setItem("qe_selected_symbol", next); } catch { /* Keep the selection in this tab. */ }
   }
   function openMarket(next: string) {
     chooseSymbol(next);
@@ -143,13 +143,15 @@ export function Terminal({ page, lesson, initialSession }: { page: string; lesso
     if (page !== "pretrade" && page !== "planner") router.push("/terminal/markets");
   }
   useEffect(() => {
-    const storage = window.sessionStorage;
-    const existing = storage.getItem("qe_selected_symbol");
-    const rememberedMode = storage.getItem(`qe_source:${initialSession.workspace_id}`);
-    queueMicrotask(() => {
-      if (existing) setSymbol(existing);
-      if (rememberedMode) setMode(rememberedMode);
-    });
+    try {
+      const storage = window.sessionStorage;
+      const existing = storage.getItem("qe_selected_symbol");
+      const rememberedMode = storage.getItem(`qe_source:${initialSession.workspace_id}`);
+      queueMicrotask(() => {
+        if (existing) setSymbol(existing);
+        if (rememberedMode) setMode(rememberedMode);
+      });
+    } catch { /* Continue with the account preferences. */ }
   }, [initialSession.workspace_id]);
   async function logOut() {
     if (logoutBusy) return;
@@ -183,8 +185,10 @@ export function Terminal({ page, lesson, initialSession }: { page: string; lesso
   const name = user.profile.name ?? user.email?.split("@")[0] ?? "Analyst";
   function chooseMode(next: string) {
     setMode(next);
-    window.sessionStorage.setItem("qe_research_mode", next);
-    window.sessionStorage.setItem(`qe_source:${initialSession.workspace_id}`, next);
+    try {
+      window.sessionStorage.setItem("qe_research_mode", next);
+      window.sessionStorage.setItem(`qe_source:${initialSession.workspace_id}`, next);
+    } catch { /* Keep the selection in this tab. */ }
     if (next === "upstox" && !integrations.data?.upstox) return;
     void api<{ preferred: string }>("/market-data/preference", "PUT", { source: next })
       .then(() => client.invalidateQueries({ queryKey: ["market-integrations"] }))
@@ -198,7 +202,7 @@ export function Terminal({ page, lesson, initialSession }: { page: string; lesso
   const needsSource = ["live-market", "scanner", "market-data", "markets", "pretrade", "planner", "strategies", "backtesting", "prediction", "replay", "optimization"].includes(page);
   return <div className={`shell ${compact ? "compact" : ""}`} data-workspace-mode={selected}>
     {sidebar && <button className="mobile-overlay" aria-label="Close menu" onClick={() => setSidebar(false)} />}
-    <aside inert={palette} className={`sidebar ${sidebar ? "shown" : ""}`}>
+    <aside id="workspace-sidebar" inert={palette} className={`sidebar ${sidebar ? "shown" : ""}`}>
       <div className="sidebar-brand"><Brand /><button className="icon-button desktop-only" aria-label={compact ? "Expand menu" : "Collapse menu"} onClick={() => setCompact(value => !value)}><PanelLeftClose size={17} /></button></div>
       <div className="workspace-status"><span className="workspace-icon"><Activity size={16} /></span><div><strong>Research workspace</strong><span>{selected === "beginner" ? "Beginner" : "Professional"} mode</span></div></div>
       <div className="sidebar-mode"><WorkspaceModeSelect label="Sidebar workspace mode" value={selected} busy={modeBusy} update={updateWorkspaceMode} /></div>
@@ -207,7 +211,7 @@ export function Terminal({ page, lesson, initialSession }: { page: string; lesso
       <div className="sidebar-foot"><Link href="/overview"><LayoutDashboard size={17} /><span>Platform overview</span></Link><Link href="/methodology"><CircleHelp size={17} /><span>Methodology</span></Link><button disabled={logoutBusy} onClick={() => void logOut()}><LogOut size={17} /><span>{logoutBusy ? "Signing out…" : "Sign out"}</span></button>{logoutError && <p className="error" role="alert">{logoutError}</p>}</div>
     </aside>
     <div className="terminal" inert={palette}>
-      <header className="terminal-top"><div className="breadcrumb"><button className="icon-button mobile-only" aria-label="Open menu" onClick={() => setSidebar(true)}><Menu size={20} /></button><span>Workspace</span><span>/</span><strong>{pageTitle}</strong></div>
+      <header className="terminal-top"><div className="breadcrumb"><button className="icon-button mobile-only" aria-label={sidebar ? "Close workspace menu" : "Open menu"} aria-expanded={sidebar} aria-controls="workspace-sidebar" onClick={() => setSidebar(value => !value)}><Menu size={20} /></button><span>Workspace</span><span>/</span><strong>{pageTitle}</strong></div>
         <div className="top-actions"><WorkspaceModeSelect label="Workspace mode" value={selected} busy={modeBusy} update={updateWorkspaceMode} /><button className="search-control" aria-label="Search symbols" onClick={() => setPalette(true)}><Search size={16} /><span>Search symbols</span><kbd><Command size={11} /> K</kbd></button>
         <button className="icon-button" aria-label="Notifications" aria-expanded={notice} onClick={() => setNotice(value => !value)}><Bell size={18} /></button>
         <details className="profile-menu"><summary className="avatar" aria-label="Profile menu">{name.slice(0, 2).toUpperCase()}</summary>
@@ -257,7 +261,11 @@ export function Terminal({ page, lesson, initialSession }: { page: string; lesso
     </div>
     {palette && <div className="modal-backdrop" onClick={() => setPalette(false)}><section className="panel palette" role="dialog" aria-modal="true" aria-label="Search symbols and pages" onClick={event => event.stopPropagation()}>
       <div className="palette-search"><Search size={20} /><input autoFocus placeholder="Search symbols or pages…" value={search} onChange={event => setSearch(event.target.value)} onKeyDown={event => { if (event.key === "Enter" && instruments.data?.items[0]) openMarket(instruments.data.items[0].symbol); }} /><button className="icon-button" aria-label="Close search" onClick={() => setPalette(false)}><X size={19} /></button></div>
-      <div className="palette-items"><p className="nav-label">Instruments</p>{instruments.data?.items.map(item => <button key={item.symbol} onClick={() => openMarket(item.symbol)}><span><strong>{item.symbol}</strong> <small>{item.name}</small></span><ArrowRight size={15} /></button>)}{instruments.data?.items.length === 0 && <p className="muted inset">No matching symbols.</p>}
+      <div className="palette-items"><p className="nav-label">Instruments</p>
+      {instruments.isLoading && <p role="status" className="muted inset">Searching instruments…</p>}
+      {instruments.isError && <div className="inset stack"><p role="alert" className="error">{instruments.error.message}</p>
+        <button type="button" onClick={() => void instruments.refetch()}>Retry search</button></div>}
+      {instruments.data?.items.map(item => <button key={item.symbol} onClick={() => openMarket(item.symbol)}><span><strong>{item.symbol}</strong> <small>{item.name}</small></span><ArrowRight size={15} /></button>)}{instruments.data?.items.length === 0 && <p className="muted inset">No matching symbols.</p>}
       <p className="nav-label">Pages</p>{sections.filter(([,label]) => label.toLowerCase().includes(search.toLowerCase())).map(([url, label, Icon]) => <Link key={url} prefetch={false} href={url === "overview" ? "/terminal" : `/terminal/${url}`} onClick={() => setPalette(false)}><span><Icon size={16} /> {label}</span><ArrowRight size={15} /></Link>)}</div>
     </section></div>}
   </div>;

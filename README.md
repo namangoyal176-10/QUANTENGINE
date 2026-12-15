@@ -14,7 +14,7 @@
 4. Complete an Academy quiz, book a paper fill, reconcile the journal, or try replay and the synthetic order book.
 5. For a synthetic long research report, choose **Practice this strategy**, recalculate the editable plan, then explicitly confirm the order in the paper ticket. The research report and paper order stay separate.
 
-First-time registration leads to experience selection. Sign-in returns to the requested feature or the saved dashboard. The [login](http://localhost:3000/login), [registration](http://localhost:3000/register), [paper wallet](http://localhost:3000/terminal/paper), [strategy analysis](http://localhost:3000/terminal/strategies) and [pre-trade report](http://localhost:3000/terminal/pretrade) are direct routes.
+First-time registration opens the dashboard after any required email verification. Sign-in returns to the requested feature or the saved dashboard. The [login](http://localhost:3000/login), [registration](http://localhost:3000/register), [paper wallet](http://localhost:3000/terminal/paper), [strategy analysis](http://localhost:3000/terminal/strategies) and [pre-trade report](http://localhost:3000/terminal/pretrade) are direct routes.
 
 ### Public demo data and evidence
 
@@ -32,9 +32,17 @@ Requires Node 22, npm and Python 3.14. From the repository root:
 - Landing page and terminal [http://127.0.0.1:3000](http://127.0.0.1:3000)
 - API health [http://127.0.0.1:8001/health](http://127.0.0.1:8001/health)
 
-Native setup defaults to a persistent SQLite database. To use PostgreSQL, create a dedicated database and set `QUANTENGINE_DATABASE_URL` before running migrations and starting the services. `.env.example` lists settings. Use `QUANTENGINE_API_PORT` for a different API port and `QUANTENGINE_WEB_PORT` for a different frontend port, with matching URL and allowed origin settings if specified.
+The launcher starts the API, checks its database and then starts the development frontend without a production build. Use `./scripts/run-local.sh --production` to rehearse the production frontend. It reports occupied ports without stopping the other application. For example, if ports 3000 and 8001 are in use:
 
-For hot reload on a macOS environment where FSEvents is restricted, launch the frontend with `WATCHPACK_POLLING=true npm --prefix apps/web run dev -- --webpack`. The production build and startup do not require hot reload.
+```bash
+QUANTENGINE_WEB_PORT=3200 QUANTENGINE_API_PORT=8201 ./scripts/run-local.sh
+```
+
+Open [http://127.0.0.1:3200](http://127.0.0.1:3200) and keep the launcher running. The frontend uses its paired API automatically. Existing credentials remain in the backend environment. To test email links locally, match `QUANTENGINE_PUBLIC_ORIGIN` to the frontend URL you actually open.
+
+Native setup defaults to a persistent SQLite database. To use PostgreSQL, create a dedicated database and set `QUANTENGINE_DATABASE_URL` before starting the services. `.env.example` lists settings.
+
+On macOS the launcher uses Webpack with polling for development so hot reload works when FSEvents is unavailable. Production builds retain the normal Next.js build configuration.
 
 ## Run in containers
 
