@@ -502,8 +502,9 @@ test("compulsory sign-in and dashboard shell independent of market settings", as
     await settings;
     await route.continue();
   });
+  const credentials = { email: `required-${randomUUID()}@example.com`, password: "Registered-Workspace-Browser!42" };
   try {
-    await createWorkspace(page, "beginner");
+    await createWorkspace(page, "beginner", credentials, "Required authentication");
     await expect(page.getByRole("button", { name: "Search symbols" })).toBeVisible();
     await expect(page.getByRole("combobox", { name: "Research data" })).toBeDisabled();
     expect(sessionRequests).toBe(0);
@@ -519,5 +520,12 @@ test("compulsory sign-in and dashboard shell independent of market settings", as
     await desk.close();
   }
   await page.reload();
-  await expect(page.getByText("Beginner dashboard", { exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Welcome, Required authentication" })).toBeVisible();
+  await page.getByLabel("Profile menu", { exact: true }).click();
+  await page.getByRole("button", { name: "Log out", exact: true }).click();
+  await expect(page).toHaveURL(/\/login$/);
+  await page.getByLabel("Email address", { exact: true }).fill(credentials.email);
+  await page.getByLabel("Password", { exact: true }).fill(credentials.password);
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Welcome, Required authentication" })).toBeVisible();
 });
