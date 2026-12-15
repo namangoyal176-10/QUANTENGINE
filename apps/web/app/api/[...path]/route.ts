@@ -11,7 +11,8 @@ async function proxy(request: Request, { params }: { params: Promise<{ path: str
   if (path.some(segment => segment === "." || segment === ".." || /[/\\]/.test(segment))) {
     return Response.json({ detail: "Unknown API route" }, { status: 404 });
   }
-  const timeout = AbortSignal.timeout(path[0] === "auth" ? 15_000 : request.method === "GET" ? 30_000 : 110_000);
+  const readsWithoutTraining = request.method === "GET" && path[0] !== "predictions";
+  const timeout = AbortSignal.timeout(path[0] === "auth" ? 15_000 : readsWithoutTraining ? 30_000 : 110_000);
   try {
     const settings = backendSettings();
     const upstream = new URL(`/${path.map(encodeURIComponent).join("/")}`, settings.origin);

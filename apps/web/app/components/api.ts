@@ -5,7 +5,8 @@ export class ApiError extends Error {
 }
 
 export async function api<T>(path: string, method = "GET", body?: unknown): Promise<T> {
-  const timeout = AbortSignal.timeout(path.startsWith("/auth/") ? 17_000 : method === "GET" ? 32_000 : 115_000);
+  const readsWithoutTraining = method === "GET" && !path.startsWith("/predictions/");
+  const timeout = AbortSignal.timeout(path.startsWith("/auth/") ? 17_000 : readsWithoutTraining ? 32_000 : 115_000);
   let response: Response;
   try {
     response = await fetch(`/api${path}`, {
