@@ -250,7 +250,7 @@ test("historical configuration, private CSV import and methodology calculation",
   await expect(page.getByText("₹449.50")).toBeVisible();
 });
 
-test("beginner onboarding, learning and trading state survive switching and signing in again", async ({ page }) => {
+test("beginner learning and trading state survive switching and signing in again", async ({ page }) => {
   const errors: string[] = [];
   page.on("pageerror", error => errors.push(error.message));
   page.on("console", message => {
