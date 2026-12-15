@@ -62,7 +62,10 @@ test("Resend-backed verification, recovery, session revocation and sign-in", asy
 
     await page.getByRole("link", { name: "Return to sign in" }).click();
     await page.getByRole("link", { name: "Forgot password" }).click();
-    await page.getByLabel("Email address").fill(email);
+    await expect(page.getByRole("heading", { name: "Forgot password" })).toBeVisible();
+    const recoveryEmail = page.getByLabel("Email address", { exact: true });
+    await recoveryEmail.fill(email);
+    await expect(recoveryEmail).toHaveValue(email);
     await page.getByRole("button", { name: "Send reset link" }).click();
     await expect(page.getByText(/If an account exists and email delivery succeeds/)).toBeVisible();
     const link = await receivedLink(email, "reset-password");
