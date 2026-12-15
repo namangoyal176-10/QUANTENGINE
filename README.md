@@ -14,11 +14,11 @@
 4. Complete an Academy quiz, book a paper fill, reconcile the journal, or try replay and the synthetic order book.
 5. For a synthetic long research report, choose **Practice this strategy**, recalculate the editable plan, then explicitly confirm the order in the paper ticket. The research report and paper order stay separate.
 
-First-time registration leads to experience selection. Sign-in returns to the requested feature or the saved dashboard. The [login](http://localhost:3000/login), [registration](http://localhost:3000/register), [paper wallet](http://localhost:3000/terminal/paper), [strategy analysis](http://localhost:3000/terminal/strategies) and [pre-trade report](http://localhost:3000/terminal/pretrade) are direct routes.
+First-time registration opens the dashboard after any required email verification. Sign-in returns to the requested feature or the saved dashboard. The [login](http://localhost:3000/login), [registration](http://localhost:3000/register), [paper wallet](http://localhost:3000/terminal/paper), [strategy analysis](http://localhost:3000/terminal/strategies) and [pre-trade report](http://localhost:3000/terminal/pretrade) are direct routes.
 
 ### Public demo data and evidence
 
-Prices, paper fills and guest backtests use the labeled simulation dataset. The guest Market page compares daily returns, shows technical indicators and explains a practice-only buy, sell or hold rule. Model evaluation presents held-out metrics, including average calibrated confidence, withholds new forecast probabilities, and separates simulated evidence from real-market validation. The Live Market tab includes official RBI releases with a dated archive when the feed is unavailable and links to the official Sensex page when no licensed quote is available. User-provided historical prices and licensed broker feeds stay outside the public demo.
+Paper fills use the labeled simulation dataset. With the synthetic source selected, the Market page compares daily returns, shows technical indicators and explains a practice-only buy, sell or hold rule. Model evaluation presents held-out metrics, including average calibrated confidence, withholds new forecast probabilities, and separates simulated evidence from real-market validation. The Live Market tab includes official RBI releases with a dated archive when the feed is unavailable and links to the official Sensex page when no licensed quote is available. User-provided historical prices and licensed broker feeds remain scoped to authorized accounts.
 
 ## Run natively
 
@@ -32,9 +32,17 @@ Requires Node 22, npm and Python 3.14. From the repository root:
 - Landing page and terminal [http://127.0.0.1:3000](http://127.0.0.1:3000)
 - API health [http://127.0.0.1:8001/health](http://127.0.0.1:8001/health)
 
-Native setup defaults to a persistent SQLite database. To use PostgreSQL, create a dedicated database and set `QUANTENGINE_DATABASE_URL` before running migrations and starting the services. `.env.example` lists settings. Use `QUANTENGINE_API_PORT` for a different API port and `QUANTENGINE_WEB_PORT` for a different frontend port, with matching URL and allowed origin settings if specified.
+The launcher starts the API, checks its database and then starts the development frontend without a production build. Use `./scripts/run-local.sh --production` to rehearse the production frontend. It reports occupied ports without stopping the other application. For example, if ports 3000 and 8001 are in use:
 
-For hot reload on a macOS environment where FSEvents is restricted, launch the frontend with `WATCHPACK_POLLING=true npm --prefix apps/web run dev -- --webpack`. The production build and startup do not require hot reload.
+```bash
+QUANTENGINE_WEB_PORT=3200 QUANTENGINE_API_PORT=8201 ./scripts/run-local.sh
+```
+
+Open [http://127.0.0.1:3200](http://127.0.0.1:3200) and keep the launcher running. The frontend uses its paired API automatically. Existing credentials remain in the backend environment. To test email links locally, match `QUANTENGINE_PUBLIC_ORIGIN` to the frontend URL you actually open.
+
+Native setup defaults to a persistent SQLite database. To use PostgreSQL, create a dedicated database and set `QUANTENGINE_DATABASE_URL` before starting the services. `.env.example` lists settings.
+
+On macOS the launcher uses Webpack with polling for development so hot reload works when FSEvents is unavailable. Production builds retain the normal Next.js build configuration.
 
 ## Run in containers
 
@@ -80,7 +88,9 @@ The browser test suite runs a separate, test-only Resend HTTP fixture and follow
 
 Google and GitHub are optional. Create a Google Web OAuth client or a GitHub OAuth App and register the exact callback path for your frontend origin. For local use this is `http://localhost:3000/api/auth/oauth/google/callback` or `http://localhost:3000/api/auth/oauth/github/callback`. Set `QUANTENGINE_PUBLIC_ORIGIN` and the corresponding `QUANTENGINE_GOOGLE_CLIENT_ID` and `QUANTENGINE_GOOGLE_CLIENT_SECRET`, or `QUANTENGINE_GITHUB_CLIENT_ID` and `QUANTENGINE_GITHUB_CLIENT_SECRET`, on the backend. Hosted OAuth requires HTTPS and `QUANTENGINE_SECURE_COOKIE=1`. Password accounts continue signing in with email unless they were originally created with a provider. Social sign-up requires acceptance of the terms and a verified provider email. [Google OAuth configuration](https://developers.google.com/identity/protocols/oauth2/web-server) · [GitHub OAuth configuration](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps)
 
-Research pages and APIs require an active guest or registered session. Guests have two-hour cookies and an isolated portfolio; exiting erases the guest workspace. Expired guest workspaces are cleaned up when new ones are created. Guest accounts cannot read private CSVs or Upstox, refresh the shared catalogue, or start private forward evaluations. Hosted signup and recovery stay paused while the Resend sender is unverified. Passwords use Argon2, sessions use revocable HttpOnly cookies, and authenticated data responses disable caching. Select **Remember me** for a persistent 30-day cookie. Regular sessions expire after one day. Legal pages and authentication pages are public. Choose **Profile menu → Change password** to update a password and revoke other sessions. Strategy Lab saves presets to the current workspace.
+Research pages and workspace APIs require a signed-in registered account. The public homepage links to sign-in, and successful authentication opens the saved dashboard. Protected links preserve their destination through sign-in. Anonymous sessions issued by earlier releases are rejected. The synthetic market data source remains available within a signed-in workspace and carries its simulation label.
+
+Hosted signup and recovery require a verified Resend sending domain. While email is unavailable, only operator-provisioned accounts can sign in under the restricted deployment. Passwords use Argon2, and the API validates revocable HttpOnly cookies before serving private data. Select **Remember me** for a 30-day cookie. Regular sessions expire after one day. Choose **Profile menu → Change password** to update a password and revoke other sessions.
 
 ### Prediction model runtime
 
@@ -138,7 +148,7 @@ The AI Predictions page compares logistic regression, XGBoost and LightGBM. Conf
 
 - [Beginner Dashboard](http://localhost:3000/terminal/beginner) has a progress-based learning roadmap, an interactive chart lesson, a simpler market view and guided paper trading.
 - [Professional Dashboard](http://localhost:3000/terminal/professional) opens the market terminal, with shortcuts to strategy verification, the financial calculation auditor and prediction performance.
-- Choose a mode during onboarding, from the signed-in Platform overview, or with the dashboard selectors. The selected mode is saved on the account. Direct links to protected features preserve the destination through password sign-in.
+- Choose a mode with the dashboard selectors or from the signed-in Platform overview. New accounts can open the optional setup from the profile menu. The selected mode is saved on the account. Direct links to protected features preserve the destination through password sign-in.
 - Switching mode keeps the same wallet, holdings, watchlist, saved strategies, fills and lessons. Both layouts use the same data-source selector, APIs and calculation engines.
 
 ## Continuous private market intelligence

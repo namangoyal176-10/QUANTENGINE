@@ -3,10 +3,9 @@ import { notFound, redirect } from "next/navigation";
 import { AuthForm } from "../components/auth";
 import { Methodology } from "../components/methodology";
 import { Recovery } from "../components/recovery";
-import { GuestDemo } from "../components/guest-demo";
 import { Brand } from "../components/brand";
 import { authPath, terminalDestination, workspaceMode } from "../components/navigation";
-import { authOptions, readSession, sessionHome } from "../components/server-session";
+import { readSession, sessionHome } from "../components/server-session";
 import { VerifyEmail } from "../components/verify-email";
 
 const content: Record<string, [string, string[]]> = {
@@ -31,19 +30,10 @@ export default async function Page({ params, searchParams }: {
     const query = await searchParams;
     const destination = terminalDestination(query.next);
     if (session) {
-      const home = sessionHome(session);
-      redirect(session.profile.onboarding_required && destination ? `${home}?${new URLSearchParams({ next: destination })}`
-        : session.profile.onboarding_required ? home : destination ?? home);
-    }
-    const options = await authOptions();
-    if (publicPage === "register" && options.restricted_demo) {
-      return <main className="auth-wrap auth-entry"><Brand /><section className="panel auth-card stack">
-        <h1>Registration is paused</h1><p className="muted">You can explore the demo without creating an account.</p>
-        <GuestDemo /><Link className="text-link" href={authPath("login", destination, workspaceMode(query.mode))}>Sign in with an existing account</Link>
-      </section></main>;
+      redirect(destination ?? sessionHome(session));
     }
     return <AuthForm signup={publicPage === "register"} mode={workspaceMode(query.mode)} destination={destination}
-      options={options} oauthError={typeof query.oauth_error === "string" ? query.oauth_error : undefined} />;
+      oauthError={typeof query.oauth_error === "string" ? query.oauth_error : undefined} />;
   }
   if (publicPage === "methodology") return <Methodology signedIn={Boolean(await readSession())} />;
   if (publicPage === "verify-email") return <VerifyEmail />;

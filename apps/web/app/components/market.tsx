@@ -31,18 +31,19 @@ export function SymbolSelect({ symbol, setSymbol, tradable = false, mode = "synt
   </div>;
 }
 
-export function MarketDataRecovery({ error, switchToDemo }: { error: string; switchToDemo: () => void }) {
+export function MarketDataRecovery({ error, switchToDemo, retry }: { error: string; switchToDemo: () => void; retry?: () => void }) {
   return <section className="panel inset top-gap"><h2>Market data unavailable</h2><p className="error" role="alert">{error}</p>
     <div className="choice-row"><Link className="button primary" href="/terminal/market-data">Open Market Data Settings</Link>
-      <button className="button secondary" onClick={switchToDemo}>Switch to demo data</button></div>
+      <button className="button secondary" onClick={switchToDemo}>Switch to demo data</button>{retry && <button type="button" className="button secondary" onClick={retry}>Retry market data</button>}</div>
   </section>;
 }
 
 export function PageHeading({ title, subtitle, action }: { title: string; subtitle: string; action?: React.ReactNode }) {
   return <div className="page-heading"><div><h1>{title}</h1><p>{subtitle}</p></div>{action}</div>;
 }
-export function Load({ pending, error }: { pending?: boolean; error?: Error | null }) {
-  if (error) return <p className="error inset" role="alert">{error.message}</p>;
+export function Load({ pending, error, retry }: { pending?: boolean; error?: Error | null; retry?: () => void }) {
+  if (error) return <div className="inset stack"><p className="error" role="alert">{error.message}</p>
+    {retry && <button type="button" className="button secondary" onClick={retry}>Retry</button>}</div>;
   if (pending) return <div className="skeleton" style={{ height: 115 }} aria-label="Loading" />;
   return null;
 }
@@ -50,18 +51,18 @@ function Change({ change }: { change: number }) {
   return <span className={change < 0 ? "negative movement" : "positive movement"}>{change < 0 ? <ArrowDownRight size={15} /> : <ArrowUpRight size={15} />}{pct(change)}</span>;
 }
 
-export function Dashboard({ name, mode, openMarket, switchToDemo }: { name: string; mode: string; openMarket: (symbol: string) => void; switchToDemo: () => void }) {
-  const quotes = useQuery({ queryKey: ["markets", mode], queryFn: () => api<Universe>(`/markets?mode=${mode}`) });
-  const watch = useQuery({ queryKey: ["watchlist"], queryFn: () => api<string[]>("/watchlist") });
+export function Dashboard({ name, mode, openMarket, switchToDemo }: { name: string; mode?: string; openMarket: (symbol: string) => void; switchToDemo: () => void }) {
+  const quotes = useQuery({ queryKey: ["markets", mode], enabled: Boolean(mode), queryFn: () => api<Universe>(`/markets?mode=${mode}`) });
+  const [filter, setFilter] = useState("all");
+  const watch = useQuery({ queryKey: ["watchlist"], enabled: filter === "watchlist", queryFn: () => api<string[]>("/watchlist") });
   const wallet = useQuery({ queryKey: ["paper"], queryFn: () => api<Wallet>("/paper") });
   const academy = useQuery({ queryKey: ["academy"], queryFn: () => api<{ lessons: unknown[]; progress: Record<string, { passed: boolean }> }>("/academy") });
   const news = useQuery({ queryKey: ["news", "RELIANCE"], enabled: mode === "upstox",
     queryFn: () => api<Headline[]>("/market-news/RELIANCE") });
   const [range, setRange] = useState(60);
-  const benchmarkChart = useQuery({ queryKey: ["stock", "NIFTY50", mode, range],
+  const benchmarkChart = useQuery({ queryKey: ["stock", "NIFTY50", mode, range], enabled: Boolean(mode),
     queryFn: () => api<Stock>(`/stocks/NIFTY50?mode=${mode}&limit=${range}`) });
   const benchmark = quotes.data?.instruments.find(item => item.symbol === "NIFTY50");
-  const [filter, setFilter] = useState("all");
   const markets = quotes.data?.instruments.filter(item => item.symbol !== "NIFTY50") ?? [];
   const list = filter === "watchlist" ? markets.filter(item => watch.data?.includes(item.symbol))
     : filter === "breakouts" ? markets.filter(item => item.breakout) : markets;
@@ -76,6 +77,8 @@ export function Dashboard({ name, mode, openMarket, switchToDemo }: { name: stri
       <article className="panel metric"><div><span>Available cash</span><Coins size={17} /></div><strong>{inr(wallet.data?.available_cash)}</strong><small>Paper trading balance</small></article>
       <article className="panel metric"><div><span>Academy progress</span><BookOpen size={17} /></div><strong>{progress}<small> / {academy.data?.lessons.length ?? "—"}</small></strong><small>Lessons passed</small></article>
     </div>
+    <Load error={wallet.error} retry={() => void wallet.refetch()} />
+    <Load error={academy.error} retry={() => void academy.refetch()} />
     <section className="professional-tools" aria-label="Quantitative research tools">
       <Link className="panel professional-tool" href="/terminal/strategies"><FlaskConical size={20} /><span><strong>Strategy Truth Engine</strong><small>Review holdout results, trade counts and costs.</small></span><ArrowRight size={16} /></Link>
       <Link className="panel professional-tool" href="/terminal/planner"><Calculator size={20} /><span><strong>Financial Calculation Auditor</strong><small>Trace position size, costs and expectancy.</small></span><ArrowRight size={16} /></Link>
@@ -83,14 +86,14 @@ export function Dashboard({ name, mode, openMarket, switchToDemo }: { name: stri
     </section>
     <section className="panel" style={{ marginBottom: 16 }}><div className="block-heading"><div><h2>Nifty 50 chart</h2><p>{benchmarkChart.data?.data.source ?? "Daily OHLCV"}</p></div>
       <div className="segments" aria-label="Dashboard chart range">{[20, 60, 120].map(item => <button key={item} className={range === item ? "selected" : ""} onClick={() => setRange(item)}>{item}D</button>)}</div></div>
-      <Load pending={benchmarkChart.isPending} />
-      {benchmarkChart.error && <MarketDataRecovery error={benchmarkChart.error.message} switchToDemo={switchToDemo} />}
+      <Load pending={benchmarkChart.isLoading} />
+      {benchmarkChart.error && <MarketDataRecovery error={benchmarkChart.error.message} retry={() => void benchmarkChart.refetch()} switchToDemo={switchToDemo} />}
       {benchmarkChart.data && <MarketChart candles={benchmarkChart.data.candles} height={245} />}
     </section>
     <div className="dashboard-grid">
       <section className="panel"><div className="block-heading"><div><h2>Market overview</h2><p>Daily cash equity observations</p></div><div className="segments" aria-label="Market filters">
         {[["all", "All equities"], ["watchlist", "Watchlist"], ["breakouts", "Breakouts"]].map(([id, label]) => <button key={id} className={filter === id ? "selected" : ""} onClick={() => setFilter(id)}>{label}</button>)}</div></div>
-        <Load pending={quotes.isPending} error={quotes.error} />
+        <Load pending={quotes.isLoading} error={quotes.error} retry={() => void quotes.refetch()} />
         {quotes.data && list.length === 0 && <p className="inset muted">{quotes.data.unavailable.length ? quotes.data.unavailable[0].reason : "No instruments match this filter."}</p>}
         {list.length > 0 && <div className="table-scroll"><table><thead><tr><th scope="col">Instrument</th><th scope="col">Close</th><th scope="col">Daily change</th><th scope="col">Regime</th></tr></thead><tbody>
           {list.map(item => <tr key={item.symbol}><td><button className="table-symbol" onClick={() => openMarket(item.symbol)}>{item.symbol}<small>{item.name}</small></button></td><td>{inr(item.close)}</td><td><Change change={item.change} /></td><td><span className="pill">{item.regime}</span></td></tr>)}
@@ -112,7 +115,7 @@ export function Dashboard({ name, mode, openMarket, switchToDemo }: { name: stri
       </section>
       <section className="panel inset"><h2>Research opportunities</h2>
         <p>{markets.filter(item => item.breakout).length} breakouts in the selected data. Independent validation is required before recommending a strategy.</p>
-        {mode === "upstox" ? <><h3>Latest Reliance headlines</h3><Load pending={news.isPending} error={news.error} />
+        {mode === "upstox" ? <><h3>Latest Reliance headlines</h3><Load pending={news.isPending} error={news.error} retry={() => void news.refetch()} />
           {news.data?.slice(0, 3).map(item => <p key={item.url}><a className="text-link" href={item.url} target="_blank" rel="noreferrer">{item.title}</a></p>)}
           {news.data?.length === 0 && <p className="muted small">No recent provider stories.</p>}</> : <p className="muted small">A market news feed is unavailable for this data source.</p>}
         <Link className="text-link" href="/terminal/scanner">Open scanner <ArrowRight size={15} /></Link>
@@ -171,7 +174,7 @@ export function Market({ symbol, setSymbol, mode, beginner, switchToDemo }: { sy
         <dl className="stats-list">{events.data?.actions?.slice(0, 8).map((event, index) => <div key={index}><dt>{event.name}</dt><dd>{event.date} {event.ratio}</dd></div>)}</dl>
         <details><summary>Provider holiday calendar</summary><dl className="stats-list">{events.data?.holidays?.map((day, index) => <div key={index}><dt>{day.description}</dt><dd>{day.date}</dd></div>)}</dl></details>
         <p className="muted small">Provider events are context. They do not automatically adjust the price series.</p></>}</section>}
-    {error && <p className="error" role="alert">{error}</p>}<Load pending={result.isPending} />{result.error && <MarketDataRecovery error={result.error.message} switchToDemo={switchToDemo} />}
+    {error && <p className="error" role="alert">{error}</p>}<Load pending={result.isPending} />{result.error && <MarketDataRecovery error={result.error.message} retry={() => void result.refetch()} switchToDemo={switchToDemo} />}
     {stock && <div className="dashboard-grid"><section className="panel">
       <div className="block-heading"><div><h2>{stock.name}</h2><p>{stock.symbol} · {stock.sector} · {stock.data.freshness}</p></div>
         <div className="segments" aria-label="Candle range">{[20, 60, 120, 250].map(item => <button className={limit === item ? "selected" : ""} key={item} onClick={() => setLimit(item)}>{item}{period === "daily" ? "D" : period === "weekly" ? "W" : period === "monthly" ? "M" : " bars"}</button>)}</div></div>

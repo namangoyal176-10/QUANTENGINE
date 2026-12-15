@@ -495,7 +495,7 @@ def test_verification_blocks_login_and_uses_single_use_links(app, resend_message
         payload = {"token": email_token(resend_messages[-1], "verify-email")}
         assert client.post("/auth/verification/confirm", json=payload).status_code == 204
         assert client.post("/auth/verification/confirm", json=payload).status_code == 400
-        assert client.post("/auth/login", json=credentials).json()["profile"]["onboarding_required"]
+        assert client.post("/auth/login", json=credentials).json()["profile"]["mode"] == "beginner"
 
 
 def test_password_change_and_strategy_ownership(app):
@@ -552,7 +552,7 @@ def test_optional_oauth_state_is_bound_to_browser_and_consumed_once(app, monkeyp
             == "/login?oauth_error=invalid"
         )
         response = client.get(callback, headers={"Cookie": f"qe_oauth_google={flow_cookie}"})
-        assert response.headers["location"] == "/onboarding"
+        assert response.headers["location"] == "/terminal/beginner"
         session = client.get("/auth/me").json()
         assert session["email"] == "social@example.com" and not session["password_enabled"]
         assert (
@@ -749,42 +749,40 @@ def test_restricted_demo_requires_operator_provisioned_account(app, monkeypatch)
         assert browser.get("/paper").status_code == 401
 
 
-def test_guest_demo_isolates_orders_and_expires(app):
+def test_anonymous_and_existing_guest_sessions_cannot_access_workspace(app):
     from quantengine.db import Account, LoginSession
 
-    with TestClient(app, headers=HEADERS) as a, TestClient(app, headers=HEADERS) as b:
-        guest = a.post("/auth/demo")
-        assert guest.status_code == 201
-        assert guest.json()["demo"] is True and guest.json()["email"] is None
-        assert guest.json()["admin"] is False
-        assert "Max-Age=7200" in guest.headers["set-cookie"]
-        a_id = guest.json()["workspace_id"]
-        assert a.post("/auth/demo").json()["workspace_id"] == a_id
-        assert b.post("/auth/demo").json()["workspace_id"] != a_id
-        order = {"symbol": "INFY", "shares": 1, "side": "buy", "key": str(uuid4())}
-        assert a.post("/paper/orders", json=order).status_code == 200
-        assert a.get("/paper").json()["holdings"][0]["symbol"] == "INFY"
-        assert b.get("/paper").json()["holdings"] == []
-        assert a.get("/stocks/INFY?mode=historical").status_code == 403
-        assert a.get("/stocks/INFY?mode=upstox").status_code in (403, 503)
-        assert a.post("/market-data/catalogue/refresh").status_code == 403
-        assert a.put("/market-data/preference", json={"source": "historical"}).status_code == 403
-        stock = a.get("/stocks/INFY").json()
-        assert stock["practice_signal"]["direction"] in ("Buy", "Sell", "Hold")
-        assert stock["data"]["kind"] == "synthetic"
-        assert a.put("/auth/mode", json={"mode": "professional"}).json()["profile"]["mode"] == "professional"
-        token = b.cookies.get("qe_session")
-        with transaction(app.state.engine, write=True) as db:
-            session = db.get(LoginSession, auth.digest(token))
-            b_id = session.account_id
-            session.expires = auth.timestamp() - 1
-        assert b.get("/auth/me").status_code == 401
-        assert b.post("/auth/demo").status_code == 201
+    token = "x" * 43
+    with transaction(app.state.engine, write=True) as db:
+        db.add(
+            Account(id="expired-guest-feature", demo=True, profile={"guest_workspace": True, "mode": "beginner"})
+        )
+        db.flush()
+        db.add(
+            LoginSession(
+                token=auth.digest(token), account_id="expired-guest-feature", expires=auth.timestamp() + 300
+            )
+        )
+    with TestClient(app, headers=HEADERS) as client:
+        paths = (
+            "/auth/me",
+            "/markets",
+            "/paper",
+            "/watchlist",
+            "/academy",
+            "/live-market",
+            "/market-data/catalogue",
+        )
+        assert client.post("/auth/demo").status_code == 404
+        for path in paths:
+            assert client.get(path).status_code == 401
+        client.cookies.set("qe_session", token)
+        for path in paths:
+            assert client.get(path).status_code == 401
+        assert client.put("/auth/mode", json={"mode": "professional"}).status_code == 401
+        assert client.post("/auth/logout").status_code == 204
         with transaction(app.state.engine) as db:
-            assert db.get(Account, b_id) is None
-        assert a.post("/auth/logout").status_code == 204
-        with transaction(app.state.engine) as db:
-            assert db.get(Account, a_id) is None
+            assert db.get(LoginSession, auth.digest(token)) is None
 
 
 def test_rbi_press_links_use_https_and_ignore_non_rbi_links():
@@ -816,3 +814,27 @@ def test_public_news_uses_dated_archive_on_provider_failure(monkeypatch):
     assert "saved_at" not in result
     assert result["items"]
     assert all(row["url"].startswith("https://www.rbi.org.in/") and row["as_of"] for row in result["items"])
+
+
+def test_market_overview_batches_catalogue_reads_without_changing_coverage(app):
+    from sqlalchemy import event
+
+    statements = []
+
+    def capture(_conn, _cursor, statement, _params, _context, _many):
+        if "FROM market_instruments" in statement:
+            statements.append(statement)
+
+    with TestClient(app, headers=HEADERS) as client:
+        register(client, "batch-market")
+        event.listen(app.state.engine, "before_cursor_execute", capture)
+        try:
+            response = client.get("/markets")
+        finally:
+            event.remove(app.state.engine, "before_cursor_execute", capture)
+        assert response.status_code == 200
+        assert len(statements) == 1
+        report = response.json()
+        assert not report["unavailable"]
+        assert {item["symbol"] for item in report["instruments"]} >= {"NIFTY50", "INFY", "RELIANCE"}
+        assert all(item["data"]["kind"] == "synthetic" for item in report["instruments"])

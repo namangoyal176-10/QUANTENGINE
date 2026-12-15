@@ -77,6 +77,7 @@ def market_universe(feed, *, extra=False, symbol_filter=""):
             symbols = [feed.metadata(symbol_filter)["symbol"]]
         except HTTPException:
             pass
+    feed.load_metadata([*symbols, "NIFTY50"] if extra and symbols else symbols)
     benchmark = ()
     if extra and symbols:
         try:

@@ -27,7 +27,7 @@ export function VerifyEmail() {
     try {
       if (token) {
         await api("/auth/verification/confirm", "POST", { token });
-        setMessage("Email verified. Sign in to choose your workspace.");
+        setMessage("Email verified. Sign in to open your dashboard.");
         setToken("");
       } else {
         const result = await api<{ message: string }>("/auth/verification/resend", "POST", { email });

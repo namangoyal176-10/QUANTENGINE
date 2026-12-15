@@ -1,10 +1,10 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { useState } from "react";
-import { api, inr, number, pct, type Headline } from "./api";
+import { inr, number, pct, type Headline } from "./api";
 import { Load, PageHeading } from "./market";
+import { useLiveMarket } from "./live-market-query";
 
 type MarketQuote = { symbol: string; name: string; price: number; change: number | null; volume: number | null; as_of: string; classification: string; source: string; session?: string;
   previous_close?: number; points?: number; open?: number; high?: number; low?: number;
@@ -39,12 +39,7 @@ function indiaDate(value?: string | null) {
   return new Date(value).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", timeZoneName: "short" });
 }
 
-export function useLiveMarket(mode: string, enabled = true) {
-  return useQuery({
-    queryKey: ["live-market", mode], queryFn: () => api<LiveMarket>(`/live-market?mode=${mode}`),
-    enabled, refetchInterval: mode === "upstox" ? 10000 : false,
-  });
-}
+
 
 function Movers({ title, rows, openMarket }: { title: string; rows: MarketQuote[]; openMarket: (symbol: string) => void }) {
   return <section className="panel inset"><h2>{title}</h2>
@@ -111,15 +106,15 @@ function NewsPanel({ data }: { data: LiveMarket }) {
   </section>;
 }
 
-export function LiveDashboard({ mode, beginner, guest, openMarket, switchToDemo, selectUpstox }: {
-  mode: string; beginner: boolean; guest?: boolean; openMarket: (symbol: string) => void; switchToDemo: () => void; selectUpstox: () => void;
+export function LiveDashboard({ mode, beginner, openMarket, switchToDemo, selectUpstox }: {
+  mode: string; beginner: boolean; openMarket: (symbol: string) => void; switchToDemo: () => void; selectUpstox: () => void;
 }) {
   const query = useLiveMarket(mode);
   const data = query.data;
   const daily = data?.daily;
   return <>
-    <PageHeading title="Live Market" subtitle={guest ? "Simulated prices for practice, alongside official RBI releases." : "See index levels, market movers, and research from the latest completed trading session."}
-      action={guest ? undefined : <Link className="button secondary" href="/terminal/market-data">Market Data Settings</Link>} />
+    <PageHeading title="Live Market" subtitle="See index levels, market movers, and research from the latest completed trading session."
+      action={<Link className="button secondary" href="/terminal/market-data">Market Data Settings</Link>} />
     <Load pending={query.isPending} error={query.error} />
     {data && <>
       <section className="panel inset stack" aria-label="Market data status"><div className="choice-row">
