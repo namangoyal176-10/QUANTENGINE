@@ -1,12 +1,26 @@
 # QuantEngine AI
 
+## Product overview
+
 QuantEngine AI is a research and paper-trading workspace for Indian equities. Use it to study market data, test strategies against historical observations, and rehearse trades with virtual funds.
 
 [Open QuantEngine AI](https://quantengine-sable.vercel.app/) · [Methodology](docs/methodology.md) · [Deployment guide](docs/deployment.md) · [Project status](PROJECT_STATUS.md)
 
-![QuantEngine AI platform overview with a simulated Nifty 50 chart](docs/images/landing.png)
+## Problem statement
 
-## What you can do
+A learner following Indian equities may have to switch between charts, spreadsheets, backtesting tools, and a separate trading simulator. It is easy to lose track of the price source, the costs assumed in a backtest, or the difference between a historical result and a prediction. QuantEngine combines those steps in one workspace with labeled data sources, chronological evaluation, and a virtual ledger.
+
+## Startup inspiration and funding reference
+
+Zerodha Varsity is a product reference for accessible financial education in India. QuantEngine applies that educational approach to a workflow where students can inspect evidence, test a strategy, and rehearse a trade. [Zerodha Varsity](https://zerodha.com/varsity/)
+
+Rainmatter by Zerodha is a funding reference for Indian startups. Its published investment approach is relevant as an example of support for early-stage fintech. QuantEngine has no publicly documented funding. [Rainmatter investment approach](https://rainmatter.com/about/)
+
+## Repository and license
+
+The source is available in the public QuantEngine AI repository. A project-wide open-source license has yet to be selected. The bundled Upstox protocol includes its own license notice. [GitHub repository](https://github.com/namangoyal176-10/QUANTENGINE) · [Upstox protocol license](engines/upstox_protocol/UPSTOX_LICENSE.txt)
+
+## Features
 
 | Feature | What it covers |
 | --- | --- |
@@ -21,7 +35,38 @@ On the current release, select **Explore Live Demo** for an isolated guest works
 
 Market observations are labeled as synthetic, historical, or provider data. Authorized CSV imports and Upstox data have separate access controls. The standard paper ledger executes against synthetic data. Experimental model forecasts stay in research mode, and all orders are virtual.
 
-## Quick start
+## Screenshots
+
+### Landing page
+
+![QuantEngine AI platform overview with a simulated Nifty 50 chart](docs/images/landing.png)
+
+### Beginner and Professional workspaces
+
+These dashboard screenshots were captured during browser testing of the maintenance branch using synthetic market data. [Browser test run](https://github.com/namangoyal176-10/QUANTENGINE/actions/runs/49518681212)
+
+![Beginner Mode dashboard with a learning roadmap and virtual wallet](docs/images/beginner-dashboard.png)
+
+![Professional Mode dashboard with market research tools and a virtual portfolio](docs/images/professional-dashboard.png)
+
+## Technology stack
+
+| Layer | Tools |
+| --- | --- |
+| Frontend | Next.js App Router, React, TypeScript, Tailwind CSS, TanStack Query, Lightweight Charts |
+| Backend | Python, FastAPI, SQLAlchemy, Alembic |
+| Data storage | SQLite for local development and PostgreSQL for hosted workspaces |
+| Quantitative research | NumPy, scikit-learn, XGBoost, LightGBM, Optuna |
+| Testing and deployment | Pytest, Vitest, Playwright, GitHub Actions, Docker, Vercel, Render |
+
+## AI implementation
+
+1. **Inputs** use daily OHLCV from the selected source. The feature pipeline derives returns, moving-average distances, RSI, ATR, volatility, relative volume, and MACD. It adds benchmark-relative and sector returns where coverage is available.
+2. **Target and models** classify the next 1, 5, or 20 trading sessions as bearish, sideways, or bullish. The evaluation supports logistic regression, XGBoost, and LightGBM and compares results with a historical class-frequency baseline.
+3. **Validation** separates training, calibration, and holdout periods in chronological order. It excludes rows whose future outcome crosses a split boundary and uses walk-forward checks.
+4. **Reporting** includes directional and per-class metrics, a confusion matrix, probability calibration, drift, and an example holdout trading policy with estimated costs. The public workspace withholds live predictions pending independent evidence. [Prediction engine](engines/prediction.py) · [Validation methodology](docs/methodology.md)
+
+## Installation and local setup
 
 Requires Node 22, npm and Python 3.14. From the repository root:
 
@@ -62,7 +107,9 @@ Use the [Upstox Analytics Token](https://upstox.com/developer/api-documentation/
 
 The adapter reads completed daily candles, timestamped quote snapshots, recent headlines and available key ratios. Provider quote snapshots can be delayed or stale. Candles always show their last completed session. The public Upstox NSE instrument master was used to verify the supported symbols. Search for `TATAMOTORS` redirects the symbol lookup to `TMPV`; `TMCV` is also available as a distinct instrument. See [NSE's symbol change notice](https://nsearchives.nseindia.com/corporate/vinodn_16102025185058_CML70875.pdf).
 
-### Deploy on Vercel
+## Live deployment
+
+Open the hosted workspace to explore the public demo or sign in to an existing account. [Live QuantEngine AI](https://quantengine-sable.vercel.app/)
 
 The hosted frontend runs on Vercel and sends browser requests through same-origin `/api/*` routes to FastAPI on Render. The hosted API uses PostgreSQL. Continuous private streaming needs a separately configured worker. [Deployment guide](docs/deployment.md)
 
@@ -196,3 +243,10 @@ Private news uses the same Analytics Token for Upstox's instrument-news endpoint
 The daily outlook uses completed candles and identifies observed index trends, volatility, sample breadth, sector strength and conditions for avoiding trades. Rule matches are research candidates subject to independent forward verification. Market Replay can simulate orders at the next revealed open using a frozen private Upstox or authorized CSV window and a separate ₹1,00,000 virtual balance. The standard paper ledger and simulated exchange continue to use labeled synthetic execution. Real-money execution remains disabled.
 
 [Upstox News API](https://upstox.com/developer/api-documentation/get-news/) · [RBI RSS](https://rbi.org.in/Scripts/rss.aspx)
+
+## Future scope
+
+- Expand authorized NSE and BSE histories with documented corporate-action adjustments and point-in-time constituent records.
+- Continue prospective paper-trading validation and publish confidence calibration and coverage alongside accuracy.
+- Extend reproducible backtests across market conditions and show how costs and slippage affect results.
+- Improve mobile accessibility and monitor production latency and stale-provider behavior as usage grows.
