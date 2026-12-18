@@ -1,26 +1,27 @@
 # QuantEngine AI
 
-**Understand the market before you enter it.** QuantEngine AI is an education and research terminal for NSE cash equities. It combines source-aware market charts, auditable trade planning, chronological strategy research, and a long-only paper ledger.
+QuantEngine AI is a research and paper-trading workspace for Indian equities. Use it to study market data, test strategies against historical observations, and rehearse trades with virtual funds.
 
-[Open the live demo](https://quantengine-sable.vercel.app/) · [Repository](https://github.com/namangoyal176-10/QUANTENGINE) · [Methodology](docs/methodology.md) · [Deployment preparation](docs/deployment.md) · [Verification and known gaps](PROJECT_STATUS.md)
+[Open QuantEngine AI](https://quantengine-sable.vercel.app/) · [Methodology](docs/methodology.md) · [Deployment guide](docs/deployment.md) · [Project status](PROJECT_STATUS.md)
 
-![QuantEngine AI Platform overview with the simulated Nifty 50 chart](docs/images/landing.png)
+![QuantEngine AI platform overview with a simulated Nifty 50 chart](docs/images/landing.png)
 
-## Explore
+## What you can do
 
-1. Open the public landing page and select **Explore Live Demo**. The app opens an isolated workspace with ₹1,00,000 in virtual cash and labeled simulated prices. Switch between **Beginner Mode** and **Professional Mode** without creating an account.
-2. Search for an instrument, inspect candles or try **Analyze before trading**. The planner opens with a worked example. Enable hypothetical probabilities to calculate its illustrative expectancy.
-3. Open **Strategy lab** for identical-assumption comparisons on development and holdout data. **Model evaluation** shows validation metrics while withholding predictive probabilities.
-4. Complete an Academy quiz, book a paper fill, reconcile the journal, or try replay and the synthetic order book.
-5. For a synthetic long research report, choose **Practice this strategy**, recalculate the editable plan, then explicitly confirm the order in the paper ticket. The research report and paper order stay separate.
+| Feature | What it covers |
+| --- | --- |
+| Beginner Mode | Guided research and paper trading, an interactive chart lesson, and Academy quizzes |
+| Professional Mode | Market charts and indicators, watchlists, opportunity scanning, and trade planning |
+| Strategy Lab | Chronological backtests with explicit trading costs, development and holdout comparisons, and saved strategy settings |
+| Paper trading | A virtual wallet starting at ₹1,00,000, conditional orders, positions, fills, and a trading journal |
+| Market Replay | Practice decisions one candle at a time using synthetic data or a permitted historical dataset |
+| Model evaluation | Historical validation and calibration reports for logistic regression, XGBoost, and LightGBM |
 
-First-time registration leads to experience selection. Sign-in returns to the requested feature or the saved dashboard. The [login](http://localhost:3000/login), [registration](http://localhost:3000/register), [paper wallet](http://localhost:3000/terminal/paper), [strategy analysis](http://localhost:3000/terminal/strategies) and [pre-trade report](http://localhost:3000/terminal/pretrade) are direct routes.
+On the current release, select **Explore Live Demo** for an isolated guest workspace or **Sign in** for your saved account. Guest workspaces expire after two hours. The hosted site uses a restricted configuration for account signup and email recovery. [Local startup and dashboard reliability changes under review](https://github.com/namangoyal176-10/QUANTENGINE/pull/3)
 
-### Public demo data and evidence
+Market observations are labeled as synthetic, historical, or provider data. Authorized CSV imports and Upstox data have separate access controls. The standard paper ledger executes against synthetic data. Experimental model forecasts stay in research mode, and all orders are virtual.
 
-Prices, paper fills and guest backtests use the labeled simulation dataset. The guest Market page compares daily returns, shows technical indicators and explains a practice-only buy, sell or hold rule. Model evaluation presents held-out metrics, including average calibrated confidence, withholds new forecast probabilities, and separates simulated evidence from real-market validation. The Live Market tab includes official RBI releases with a dated archive when the feed is unavailable and links to the official Sensex page when no licensed quote is available. User-provided historical prices and licensed broker feeds stay outside the public demo.
-
-## Run natively
+## Quick start
 
 Requires Node 22, npm and Python 3.14. From the repository root:
 
@@ -32,7 +33,18 @@ Requires Node 22, npm and Python 3.14. From the repository root:
 - Landing page and terminal [http://127.0.0.1:3000](http://127.0.0.1:3000)
 - API health [http://127.0.0.1:8001/health](http://127.0.0.1:8001/health)
 
-Native setup defaults to a persistent SQLite database. To use PostgreSQL, create a dedicated database and set `QUANTENGINE_DATABASE_URL` before running migrations and starting the services. `.env.example` lists settings. Use `QUANTENGINE_API_PORT` for a different API port and `QUANTENGINE_WEB_PORT` for a different frontend port, with matching URL and allowed origin settings if specified.
+The launcher applies database migrations, builds the frontend, and starts both services. Keep it running while using the app. The default database is local SQLite. See [.env.example](.env.example) for optional PostgreSQL, email, and market-data settings.
+
+If another application occupies either default port, choose a free pair and point the frontend at the matching API. For example:
+
+```bash
+QUANTENGINE_WEB_PORT=3200 QUANTENGINE_API_PORT=8201 \
+QUANTENGINE_API_URL=http://127.0.0.1:8201 \
+QUANTENGINE_ORIGINS=http://127.0.0.1:3200 \
+./scripts/run-local.sh
+```
+
+Open [the alternate local address](http://127.0.0.1:3200/) after the frontend starts. Keep any matching values in your local `.env` consistent with these ports, since the launcher loads that file at startup.
 
 For hot reload on a macOS environment where FSEvents is restricted, launch the frontend with `WATCHPACK_POLLING=true npm --prefix apps/web run dev -- --webpack`. The production build and startup do not require hot reload.
 
@@ -52,7 +64,7 @@ The adapter reads completed daily candles, timestamped quote snapshots, recent h
 
 ### Deploy on Vercel
 
-Use Vercel for Next.js and a separate always-on container host for FastAPI, PostgreSQL and the optional private market worker. The browser uses same-origin `/api/*` routes. Follow the Vercel and Render setup, environment-variable and acceptance checklist. [Deployment guide](docs/deployment.md)
+The hosted frontend runs on Vercel and sends browser requests through same-origin `/api/*` routes to FastAPI on Render. The hosted API uses PostgreSQL. Continuous private streaming needs a separately configured worker. [Deployment guide](docs/deployment.md)
 
 ### Authentication and email delivery
 
@@ -118,7 +130,7 @@ npm --prefix apps/web run typecheck
 npm --prefix apps/web test
 npm --prefix apps/web run build
 cd apps/web
-npx playwright install chromium
+npx playwright install chromium webkit
 npm run e2e
 ```
 
