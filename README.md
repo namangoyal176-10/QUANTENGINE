@@ -1,26 +1,72 @@
 # QuantEngine AI
 
-**Understand the market before you enter it.** QuantEngine AI is an education and research terminal for NSE cash equities. It combines source-aware market charts, auditable trade planning, chronological strategy research, and a long-only paper ledger.
+## Product overview
 
-[Open the live demo](https://quantengine-sable.vercel.app/) · [Repository](https://github.com/namangoyal176-10/QUANTENGINE) · [Methodology](docs/methodology.md) · [Deployment preparation](docs/deployment.md) · [Verification and known gaps](PROJECT_STATUS.md)
+QuantEngine AI is a research and paper-trading workspace for Indian equities. Use it to study market data, test strategies against historical observations, and rehearse trades with virtual funds.
 
-![QuantEngine AI Platform overview with the simulated Nifty 50 chart](docs/images/landing.png)
+[Open QuantEngine AI](https://quantengine-sable.vercel.app/) · [Methodology](docs/methodology.md) · [Deployment guide](docs/deployment.md) · [Project status](PROJECT_STATUS.md)
 
-## Explore
+## Problem statement
 
-1. Open the public landing page and select **Explore Live Demo**. The app opens an isolated workspace with ₹1,00,000 in virtual cash and labeled simulated prices. Switch between **Beginner Mode** and **Professional Mode** without creating an account.
-2. Search for an instrument, inspect candles or try **Analyze before trading**. The planner opens with a worked example. Enable hypothetical probabilities to calculate its illustrative expectancy.
-3. Open **Strategy lab** for identical-assumption comparisons on development and holdout data. **Model evaluation** shows validation metrics while withholding predictive probabilities.
-4. Complete an Academy quiz, book a paper fill, reconcile the journal, or try replay and the synthetic order book.
-5. For a synthetic long research report, choose **Practice this strategy**, recalculate the editable plan, then explicitly confirm the order in the paper ticket. The research report and paper order stay separate.
+A learner following Indian equities may have to switch between charts, spreadsheets, backtesting tools, and a separate trading simulator. It is easy to lose track of the price source, the costs assumed in a backtest, or the difference between a historical result and a prediction. QuantEngine combines those steps in one workspace with labeled data sources, chronological evaluation, and a virtual ledger.
 
-First-time registration leads to experience selection. Sign-in returns to the requested feature or the saved dashboard. The [login](http://localhost:3000/login), [registration](http://localhost:3000/register), [paper wallet](http://localhost:3000/terminal/paper), [strategy analysis](http://localhost:3000/terminal/strategies) and [pre-trade report](http://localhost:3000/terminal/pretrade) are direct routes.
+## Startup inspiration and funding reference
 
-### Public demo data and evidence
+Zerodha Varsity is a product reference for accessible financial education in India. QuantEngine applies that educational approach to a workflow where students can inspect evidence, test a strategy, and rehearse a trade. [Zerodha Varsity](https://zerodha.com/varsity/)
 
-Prices, paper fills and guest backtests use the labeled simulation dataset. The guest Market page compares daily returns, shows technical indicators and explains a practice-only buy, sell or hold rule. Model evaluation presents held-out metrics, including average calibrated confidence, withholds new forecast probabilities, and separates simulated evidence from real-market validation. The Live Market tab includes official RBI releases with a dated archive when the feed is unavailable and links to the official Sensex page when no licensed quote is available. User-provided historical prices and licensed broker feeds stay outside the public demo.
+Rainmatter by Zerodha is a funding reference for Indian startups. Its published investment approach is relevant as an example of support for early-stage fintech. QuantEngine has no publicly documented funding. [Rainmatter investment approach](https://rainmatter.com/about/)
 
-## Run natively
+## Repository and license
+
+The source is available in the public QuantEngine AI repository. A project-wide open-source license has yet to be selected. The bundled Upstox protocol includes its own license notice. [GitHub repository](https://github.com/namangoyal176-10/QUANTENGINE) · [Upstox protocol license](engines/upstox_protocol/UPSTOX_LICENSE.txt)
+
+## Features
+
+| Feature | What it covers |
+| --- | --- |
+| Beginner Mode | Guided research and paper trading, an interactive chart lesson, and Academy quizzes |
+| Professional Mode | Market charts and indicators, watchlists, opportunity scanning, and trade planning |
+| Strategy Lab | Chronological backtests with explicit trading costs, development and holdout comparisons, and saved strategy settings |
+| Paper trading | A virtual wallet starting at ₹1,00,000, conditional orders, positions, fills, and a trading journal |
+| Market Replay | Practice decisions one candle at a time using synthetic data or a permitted historical dataset |
+| Model evaluation | Historical validation and calibration reports for logistic regression, XGBoost, and LightGBM |
+
+On the current release, select **Explore Live Demo** for an isolated guest workspace or **Sign in** for your saved account. Guest workspaces expire after two hours. The hosted site uses a restricted configuration for account signup and email recovery. [Local startup and dashboard reliability changes under review](https://github.com/namangoyal176-10/QUANTENGINE/pull/3)
+
+Market observations are labeled as synthetic, historical, or provider data. Authorized CSV imports and Upstox data have separate access controls. The standard paper ledger executes against synthetic data. Experimental model forecasts stay in research mode, and all orders are virtual.
+
+## Screenshots
+
+### Landing page
+
+![QuantEngine AI platform overview with a simulated Nifty 50 chart](docs/images/landing.png)
+
+### Beginner and Professional workspaces
+
+These dashboard screenshots were captured during browser testing of the maintenance branch using synthetic market data. [Browser test run](https://github.com/namangoyal176-10/QUANTENGINE/actions/runs/49518681212)
+
+![Beginner Mode dashboard with a learning roadmap and virtual wallet](docs/images/beginner-dashboard.png)
+
+![Professional Mode dashboard with market research tools and a virtual portfolio](docs/images/professional-dashboard.png)
+
+## Technology stack
+
+| Layer | Tools |
+| --- | --- |
+| Frontend | Next.js App Router, React, TypeScript, Tailwind CSS, TanStack Query, Lightweight Charts |
+| Backend | Python, FastAPI, SQLAlchemy, Alembic |
+| Data storage | SQLite for local development and PostgreSQL for hosted workspaces |
+| Quantitative research | NumPy, scikit-learn, XGBoost, LightGBM, Optuna |
+| Testing and deployment | Pytest, Vitest, Playwright, GitHub Actions, Docker, Vercel, Render |
+
+## AI implementation
+
+1. **Inputs** use daily OHLCV from the selected source. The feature pipeline derives returns, moving-average distances, RSI, ATR, volatility, relative volume, and MACD. It adds benchmark-relative and sector returns where coverage is available.
+2. **Target and models** classify the next 1, 5, or 20 trading sessions as bearish, sideways, or bullish. The evaluation supports logistic regression, XGBoost, and LightGBM and compares results with a historical class-frequency baseline.
+3. **Validation** separates training, calibration, and holdout periods in chronological order. It excludes rows whose future outcome crosses a split boundary and uses walk-forward checks.
+4. **Reporting** includes directional and per-class metrics, a confusion matrix, probability calibration, drift, and an example holdout trading policy with estimated costs. The public workspace withholds live predictions pending independent evidence. [Prediction engine](engines/prediction.py) · [Validation methodology](docs/methodology.md)
+
+## Installation and local setup
 
 Requires Node 22, npm and Python 3.14. From the repository root:
 
@@ -32,7 +78,18 @@ Requires Node 22, npm and Python 3.14. From the repository root:
 - Landing page and terminal [http://127.0.0.1:3000](http://127.0.0.1:3000)
 - API health [http://127.0.0.1:8001/health](http://127.0.0.1:8001/health)
 
-Native setup defaults to a persistent SQLite database. To use PostgreSQL, create a dedicated database and set `QUANTENGINE_DATABASE_URL` before running migrations and starting the services. `.env.example` lists settings. Use `QUANTENGINE_API_PORT` for a different API port and `QUANTENGINE_WEB_PORT` for a different frontend port, with matching URL and allowed origin settings if specified.
+The launcher applies database migrations, builds the frontend, and starts both services. Keep it running while using the app. The default database is local SQLite. See [.env.example](.env.example) for optional PostgreSQL, email, and market-data settings.
+
+If another application occupies either default port, choose a free pair and point the frontend at the matching API. For example:
+
+```bash
+QUANTENGINE_WEB_PORT=3200 QUANTENGINE_API_PORT=8201 \
+QUANTENGINE_API_URL=http://127.0.0.1:8201 \
+QUANTENGINE_ORIGINS=http://127.0.0.1:3200 \
+./scripts/run-local.sh
+```
+
+Open [the alternate local address](http://127.0.0.1:3200/) after the frontend starts. Keep any matching values in your local `.env` consistent with these ports, since the launcher loads that file at startup.
 
 For hot reload on a macOS environment where FSEvents is restricted, launch the frontend with `WATCHPACK_POLLING=true npm --prefix apps/web run dev -- --webpack`. The production build and startup do not require hot reload.
 
@@ -50,9 +107,11 @@ Use the [Upstox Analytics Token](https://upstox.com/developer/api-documentation/
 
 The adapter reads completed daily candles, timestamped quote snapshots, recent headlines and available key ratios. Provider quote snapshots can be delayed or stale. Candles always show their last completed session. The public Upstox NSE instrument master was used to verify the supported symbols. Search for `TATAMOTORS` redirects the symbol lookup to `TMPV`; `TMCV` is also available as a distinct instrument. See [NSE's symbol change notice](https://nsearchives.nseindia.com/corporate/vinodn_16102025185058_CML70875.pdf).
 
-### Deploy on Vercel
+## Live deployment
 
-Use Vercel for Next.js and a separate always-on container host for FastAPI, PostgreSQL and the optional private market worker. The browser uses same-origin `/api/*` routes. Follow the Vercel and Render setup, environment-variable and acceptance checklist. [Deployment guide](docs/deployment.md)
+Open the hosted workspace to explore the public demo or sign in to an existing account. [Live QuantEngine AI](https://quantengine-sable.vercel.app/)
+
+The hosted frontend runs on Vercel and sends browser requests through same-origin `/api/*` routes to FastAPI on Render. The hosted API uses PostgreSQL. Continuous private streaming needs a separately configured worker. [Deployment guide](docs/deployment.md)
 
 ### Authentication and email delivery
 
@@ -118,7 +177,7 @@ npm --prefix apps/web run typecheck
 npm --prefix apps/web test
 npm --prefix apps/web run build
 cd apps/web
-npx playwright install chromium
+npx playwright install chromium webkit
 npm run e2e
 ```
 
@@ -184,3 +243,10 @@ Private news uses the same Analytics Token for Upstox's instrument-news endpoint
 The daily outlook uses completed candles and identifies observed index trends, volatility, sample breadth, sector strength and conditions for avoiding trades. Rule matches are research candidates subject to independent forward verification. Market Replay can simulate orders at the next revealed open using a frozen private Upstox or authorized CSV window and a separate ₹1,00,000 virtual balance. The standard paper ledger and simulated exchange continue to use labeled synthetic execution. Real-money execution remains disabled.
 
 [Upstox News API](https://upstox.com/developer/api-documentation/get-news/) · [RBI RSS](https://rbi.org.in/Scripts/rss.aspx)
+
+## Future scope
+
+- Expand authorized NSE and BSE histories with documented corporate-action adjustments and point-in-time constituent records.
+- Continue prospective paper-trading validation and publish confidence calibration and coverage alongside accuracy.
+- Extend reproducible backtests across market conditions and show how costs and slippage affect results.
+- Improve mobile accessibility and monitor production latency and stale-provider behavior as usage grows.
